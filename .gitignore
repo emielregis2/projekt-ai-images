@@ -1,0 +1,13 @@
+# dane i wyniki (obrazy i prompty - tylko lokalnie / Dropbox)
+output/
+prompty/
+wejscie/
+
+# kopie zapasowe i smieci
+docs/kopie_zapasowe/
+*.bak*
+__pycache__/
+*.pyc
+*.log
+*.err
+.env

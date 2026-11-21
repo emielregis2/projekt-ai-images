@@ -1,0 +1,796 @@
+#!/usr/bin/env python
+"""Okienko: prompt + zdjecie -> opis bazowy -> edycja -> generowanie (ComfyUI).
+
+Uruchom: gui.bat. Korzysta z generate.py (LM Studio + ComfyUI muszą działać).
+"""
+import os, sys, time, math, random, threading, queue, subprocess, ctypes, shutil
+from pathlib import Path
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+from PIL import Image, ImageTk, ImageGrab
+
+HERE = Path(__file__).resolve().parent      # katalog programu (generator\)
+DATA = HERE.parent                              # katalog projektu: output\, prompty\, wejscie\
+sys.path.insert(0, str(HERE))
+import generate as G
+
+try:
+    from tkinterdnd2 import TkinterDnD, DND_FILES
+    BaseTk = TkinterDnD.Tk
+    HAS_DND = True
+except Exception:
+    BaseTk = tk.Tk
+    HAS_DND = False
+
+IMG_TYPES = [("Obrazy", "*.png *.jpg *.jpeg *.webp *.bmp"), ("Wszystkie", "*.*")]
+EN_WORDS = {"the", "a", "an", "and", "with", "in", "of", "on", "her", "his", "is", "at", "wearing", "her", "from"}
+
+
+LOAD_NODES = {"UNETLoader", "CLIPLoader", "VAELoader", "CheckpointLoaderSimple", "T5TokenizerOptions"}
+ENC_NODES = {"CLIPTextEncode", "ConditioningZeroOut", "EmptySD3LatentImage", "ModelSamplingAuraFlow"}
+SAMP_NODES = {"KSampler", "SamplerCustomAdvanced", "CFGGuider", "RandomNoise", "KSamplerSelect", "BasicScheduler"}
+
+
+def needs_translation(text):
+    """True, jesli tekst wyglada na polski (polskie litery albo malo angielskich slow)."""
+    if any(ch in text for ch in "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ"):
+        return True
+    words = [w.strip(".,;:!?()\"'").lower() for w in text.split()]
+    return sum(w in EN_WORDS for w in words) < 2
+
+
+
+
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)
+except Exception:
+    pass
+
+BG, PANEL, ENTRY, FG, BORDER = "#1e1f22", "#2b2d31", "#383a40", "#e6e6e6", "#43464d"
+ACCENT, ACCENT_HI, DIM, VIEW = "#4f8cff", "#6aa0ff", "#9aa0a6", "#141517"
+
+
+class ImageViewer(tk.Canvas):
+    """Podglad obrazu: kolko myszy = zoom (wzgledem kursora), przeciaganie = przesuwanie, dwuklik = dopasuj."""
+    MIN, MAX = 0.02, 16.0
+
+    def __init__(self, master, placeholder, on_zoom=None):
+        super().__init__(master, bg=VIEW, highlightthickness=0, cursor="fleur")
+        self.placeholder, self.on_zoom = placeholder, on_zoom
+        self.img = None
+        self.scale = 1.0
+        self.ox = self.oy = 0.0
+        self.fit_mode = True
+        self._photo = None
+        self._pan = None
+        self.bind("<Configure>", self._on_conf)
+        self.bind("<MouseWheel>", self._wheel)
+        self.bind("<ButtonPress-1>", self._press)
+        self.bind("<B1-Motion>", self._drag)
+        self._last_click = (0, 0, 0)
+
+    def set_image(self, path):
+        im = Image.open(path)
+        im.load()
+        self.img = im.convert("RGB")
+        self.fit()
+
+    def clear(self):
+        self.img = None
+        self.redraw()
+
+    def _size(self):
+        return max(self.winfo_width(), 2), max(self.winfo_height(), 2)
+
+    def fit(self):
+        if not self.img:
+            return
+        cw, ch = self._size()
+        W, H = self.img.size
+        self.fit_mode = True
+        self.scale = min(cw / W, ch / H)
+        self._clamp()
+        self.redraw()
+
+    def actual(self):
+        self.zoom_to(1.0)
+
+    def zoom_to(self, s, cx=None, cy=None):
+        if not self.img:
+            return
+        cw, ch = self._size()
+        cx = cw / 2 if cx is None else cx
+        cy = ch / 2 if cy is None else cy
+        s = max(self.MIN, min(self.MAX, s))
+        ix, iy = (cx - self.ox) / self.scale, (cy - self.oy) / self.scale
+        self.scale = s
+        self.ox, self.oy = cx - ix * s, cy - iy * s
+        self.fit_mode = False
+        self._clamp()
+        self.redraw()
+
+    def _clamp(self):
+        cw, ch = self._size()
+        W, H = self.img.size
+        w, h = W * self.scale, H * self.scale
+        self.ox = (cw - w) / 2 if w <= cw else min(0, max(cw - w, self.ox))
+        self.oy = (ch - h) / 2 if h <= ch else min(0, max(ch - h, self.oy))
+
+    def _on_conf(self, e):
+        if self.img and self.fit_mode:
+            self.fit()
+        else:
+            if self.img:
+                self._clamp()
+            self.redraw()
+
+    def _wheel(self, e):
+        if self.img:
+            self.zoom_to(self.scale * (1.25 if e.delta > 0 else 1 / 1.25), e.x, e.y)
+
+    def _press(self, e):
+        now = time.time()
+        lt, lx, ly = self._last_click
+        self._last_click = (now, e.x, e.y)
+        if now - lt < 0.35 and abs(e.x - lx) < 6 and abs(e.y - ly) < 6:
+            self._last_click = (0, 0, 0)
+            self.fit()
+            return
+        self._pan = (e.x, e.y, self.ox, self.oy)
+
+    def _drag(self, e):
+        if self.img and self._pan:
+            self.ox = self._pan[2] + e.x - self._pan[0]
+            self.oy = self._pan[3] + e.y - self._pan[1]
+            self.fit_mode = False
+            self._clamp()
+            self.redraw()
+
+    def redraw(self):
+        self.delete("all")
+        cw, ch = self._size()
+        if not self.img:
+            self.create_text(cw / 2, ch / 2, text=self.placeholder, fill=DIM, font=("Segoe UI", 10))
+            self._notify()
+            return
+        W, H = self.img.size
+        s = self.scale
+        x0, y0 = max(0, int(math.floor(-self.ox / s))), max(0, int(math.floor(-self.oy / s)))
+        x1, y1 = min(W, int(math.ceil((cw - self.ox) / s))), min(H, int(math.ceil((ch - self.oy) / s)))
+        if x1 > x0 and y1 > y0:
+            R = Image.Resampling
+            res = R.NEAREST if s >= 4 else (R.BILINEAR if s >= 1 else R.LANCZOS)
+            crop = self.img.crop((x0, y0, x1, y1)).resize((max(1, round((x1 - x0) * s)), max(1, round((y1 - y0) * s))), res)
+            self._photo = ImageTk.PhotoImage(crop)
+            self.create_image(self.ox + x0 * s, self.oy + y0 * s, image=self._photo, anchor="nw")
+        self._notify()
+
+    def _notify(self):
+        if self.on_zoom:
+            self.on_zoom(self.scale if self.img else None, self.fit_mode)
+
+
+class App(BaseTk):
+    def __init__(self):
+        super().__init__()
+        self._dark()
+        self.title("AI Images - generator")
+        self.q = queue.Queue()
+        self.busy = False
+        self._done = None
+        self.input_path = None
+        self.results = []
+        self.res_idx = -1
+        self._refs = {}
+        self._t0 = None
+        self._stage = ""
+        self._build()
+        self._dark_widgets()
+        self.update_idletasks()
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w = min(max(1300, self.winfo_reqwidth()), sw - 80)
+        h = min(self.winfo_reqheight() + 4, sh - 120)
+        self.state("normal")
+        self.minsize(min(w, 1100), min(h, 700))
+        self.geometry(f"{w}x{h}+{max((sw - w) // 2, 0)}+{max((sh - h) // 3, 0)}")
+        self.report_callback_exception = self._on_exc
+        self.after(100, self._poll)
+        self.after(300, self.check_services)
+        self.after(500, self._tick)
+
+    # ---------- tryb ciemny ----------
+    def _dark(self):
+        self.configure(bg=BG)
+        s = ttk.Style(self)
+        s.theme_use("clam")
+        s.configure(".", background=BG, foreground=FG, fieldbackground=ENTRY, bordercolor=BORDER,
+                    lightcolor=BORDER, darkcolor=BORDER, troughcolor=ENTRY, focuscolor=BG,
+                    insertcolor=FG, selectbackground=ACCENT, selectforeground="#ffffff")
+        s.configure("TFrame", background=BG)
+        s.configure("TLabel", background=BG, foreground=FG)
+        s.configure("TLabelframe", background=BG, bordercolor=BORDER)
+        s.configure("TLabelframe.Label", background=BG, foreground="#9fb4ff", font=("Segoe UI", 9, "bold"))
+        s.configure("TButton", background=PANEL, foreground=FG, bordercolor=BORDER, padding=(8, 4), focusthickness=0)
+        s.map("TButton", background=[("active", "#3a3d44"), ("pressed", "#44474f"), ("disabled", "#25262a")],
+              foreground=[("disabled", "#777777")])
+        s.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT,
+                    font=("Segoe UI", 11, "bold"))
+        s.map("Accent.TButton", background=[("active", ACCENT_HI), ("pressed", "#3b74e0"), ("disabled", "#2c3f66")])
+        s.configure("TCheckbutton", background=BG, foreground=FG, indicatorcolor=ENTRY, indicatorbackground=ENTRY)
+        s.map("TCheckbutton", background=[("active", BG)], indicatorcolor=[("selected", ACCENT)])
+        s.configure("TCombobox", fieldbackground=ENTRY, background=PANEL, foreground=FG, arrowcolor=FG,
+                    bordercolor=BORDER, selectbackground=ENTRY, selectforeground=FG)
+        s.map("TCombobox", fieldbackground=[("readonly", ENTRY)], foreground=[("readonly", FG)],
+              selectbackground=[("readonly", ENTRY)], selectforeground=[("readonly", FG)])
+        s.configure("TSpinbox", fieldbackground=ENTRY, background=PANEL, foreground=FG, arrowcolor=FG, bordercolor=BORDER)
+        s.configure("TEntry", fieldbackground=ENTRY, foreground=FG, bordercolor=BORDER)
+        s.configure("TProgressbar", troughcolor=ENTRY, background=ACCENT, bordercolor=BORDER,
+                    lightcolor=ACCENT, darkcolor=ACCENT)
+        for k, v in (("background", ENTRY), ("foreground", FG), ("selectBackground", ACCENT),
+                     ("selectForeground", "#ffffff")):
+            self.option_add(f"*TCombobox*Listbox.{k}", v)
+
+    def _dark_widgets(self):
+        def walk(w):
+            for c in w.winfo_children():
+                cls = c.winfo_class()
+                if cls == "Text":
+                    c.config(bg=ENTRY, fg=FG, insertbackground=FG, selectbackground=ACCENT, relief="flat",
+                             highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, padx=6, pady=4)
+                walk(c)
+        walk(self)
+        for w in (self.in_box, self.in_label):
+            w.config(bg=VIEW)
+        self.in_label.config(fg=DIM)
+        for w in (self.lbl_comfy, self.lbl_lm):
+            w.config(bg=BG)
+        try:
+            self.update()
+            hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
+        except Exception:
+            pass
+
+    # ---------- budowa okna ----------
+    def _build(self):
+        self.columnconfigure(1, weight=1)
+        self.rowconfigure(0, weight=1)
+        left = ttk.Frame(self, padding=8)
+        left.grid(row=0, column=0, sticky="ns")
+        right = ttk.Frame(self, padding=8)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(1, weight=1)
+
+        # 1. obraz wejsciowy
+        f1 = ttk.LabelFrame(left, text=" 1. Zdjęcie do opracowania promptu (opcjonalnie) ", padding=6)
+        f1.pack(fill="x")
+        self.in_box = tk.Frame(f1, width=520, height=230, bg="#2b2b2b")
+        self.in_box.pack()
+        self.in_box.pack_propagate(False)
+        hint = "Przeciągnij tu zdjęcie" if HAS_DND else "Wybierz zdjęcie przyciskiem"
+        self.in_label = tk.Label(self.in_box, text=hint + "\nlub wklej ze schowka", fg="#bbbbbb", bg="#2b2b2b")
+        self.in_label.pack(expand=True, fill="both")
+        if HAS_DND:
+            for w in (self.in_box, self.in_label):
+                w.drop_target_register(DND_FILES)
+                w.dnd_bind("<<Drop>>", self._on_drop)
+        row = ttk.Frame(f1)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Button(row, text="Wybierz…", command=self.pick_image).pack(side="left")
+        ttk.Button(row, text="Wklej ze schowka", command=self.paste_image).pack(side="left", padx=4)
+        ttk.Button(row, text="Wyczyść", command=self.clear_input).pack(side="left")
+        self.btn_describe = ttk.Button(row, text="Opisz zdjęcie → prompt", command=self.do_describe)
+        self.btn_describe.pack(side="right")
+
+        # 2. prompt
+        f2 = ttk.LabelFrame(left, text=" 2. Prompt (angielski) - edytuj swobodnie ", padding=6)
+        f2.pack(fill="x", pady=(8, 0))
+        self.prompt = tk.Text(f2, height=8, width=64, wrap="word", font=("Segoe UI", 10), undo=True)
+        self.prompt.pack(fill="x")
+        row = ttk.Frame(f2)
+        row.pack(fill="x", pady=(4, 0))
+        ttk.Button(row, text="Wczytaj…", command=self.load_prompt).pack(side="left")
+        ttk.Button(row, text="Zapisz…", command=self.save_prompt).pack(side="left", padx=4)
+        ttk.Button(row, text="Wyczyść", command=lambda: self.set_prompt("")).pack(side="left")
+        self.btn_tr = ttk.Button(row, text="Przetłumacz na angielski", command=self.do_translate)
+        self.btn_tr.pack(side="right")
+
+        # 3. polecenie po polsku
+        f3 = ttk.LabelFrame(left, text=" 3. Polecenie po polsku (pomysł albo zmiana promptu) ", padding=6)
+        f3.pack(fill="x", pady=(8, 0))
+        self.pl = tk.Text(f3, height=3, width=64, wrap="word", font=("Segoe UI", 10), undo=True)
+        self.pl.pack(fill="x")
+        row = ttk.Frame(f3)
+        row.pack(fill="x", pady=(4, 0))
+        self.btn_idea = ttk.Button(row, text="Pomysł → nowy prompt", command=self.do_idea)
+        self.btn_idea.pack(side="left")
+        self.btn_merge = ttk.Button(row, text="Zastosuj zmianę do promptu", command=self.do_merge)
+        self.btn_merge.pack(side="left", padx=4)
+
+        # 4. generowanie
+        f4 = ttk.LabelFrame(left, text=" 4. Generowanie ", padding=6)
+        f4.pack(fill="x", pady=(8, 0))
+        g = ttk.Frame(f4)
+        g.pack(fill="x")
+        ttk.Label(g, text="Model obrazu").grid(row=0, column=0, sticky="w")
+        self.model_var = tk.StringVar(value="zimage")
+        ttk.Combobox(g, textvariable=self.model_var, values=["zimage", "sdxl"], width=10, state="readonly").grid(row=0, column=1, padx=4)
+        ttk.Label(g, text="Ile obrazów").grid(row=0, column=2, padx=(10, 0))
+        self.n_var = tk.IntVar(value=1)
+        ttk.Spinbox(g, from_=1, to=8, textvariable=self.n_var, width=4).grid(row=0, column=3, padx=4)
+        ttk.Label(g, text="Seed").grid(row=0, column=4, padx=(10, 0))
+        self.seed_var = tk.StringVar(value="")
+        ttk.Entry(g, textvariable=self.seed_var, width=12).grid(row=0, column=5, padx=4)
+        ttk.Label(g, text="(puste = losowy)", foreground="#777").grid(row=0, column=6)
+        ttk.Label(g, text="Model językowy").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.llm_var = tk.StringVar(value=G.CFG["lmstudio"].get("model", ""))
+        self.llm_combo = ttk.Combobox(g, textvariable=self.llm_var, values=[], width=34)
+        self.llm_combo.grid(row=1, column=1, columnspan=5, sticky="w", padx=4, pady=(6, 0))
+        self.auto_tr = tk.BooleanVar(value=True)
+        tk.Checkbutton(f4, text="Tłumacz prompt na angielski przed generowaniem (gdy jest po polsku)",
+                       variable=self.auto_tr, bg=BG, fg=FG, selectcolor="#2f5fb3", activebackground=BG,
+                       activeforeground=FG, highlightthickness=0, bd=0, font=("Segoe UI", 9)).pack(anchor="w", pady=(6, 0))
+        self.btn_gen = ttk.Button(f4, text="GENERUJ  ▶", command=self.do_generate, style="Accent.TButton")
+        self.btn_gen.pack(fill="x", pady=(8, 0), ipady=6)
+        self.progress = ttk.Progressbar(f4, mode="indeterminate")
+        self.progress.pack(fill="x", pady=(6, 0))
+        self.stage_var = tk.StringVar(value="")
+        ttk.Label(f4, textvariable=self.stage_var, foreground="#c9d1d9", wraplength=500).pack(anchor="w", pady=(4, 0))
+
+        # prawa strona: wynik
+        ttk.Label(right, text="Wynik", font=("Segoe UI", 11, "bold")).grid(row=0, column=0, sticky="w")
+        self.zoom_var = tk.StringVar(value="")
+        self.viewer = ImageViewer(right, "Tu pojawi się wygenerowany obraz", self._on_zoom)
+        self.viewer.grid(row=1, column=0, sticky="nsew", pady=4)
+        nav = ttk.Frame(right)
+        nav.grid(row=2, column=0, sticky="ew")
+        ttk.Button(nav, text="◀", width=3, command=lambda: self.nav(-1)).pack(side="left")
+        self.res_info = ttk.Label(nav, text="—", width=40)
+        self.res_info.pack(side="left", padx=6)
+        ttk.Button(nav, text="▶", width=3, command=lambda: self.nav(1)).pack(side="left")
+        ttk.Button(nav, text="Folder output", command=lambda: os.startfile(DATA / "output")).pack(side="right")
+        ttk.Button(nav, text="Zapisz jako…", command=self.save_result).pack(side="right", padx=(4, 0))
+        ttk.Button(nav, text="Usuń ten obraz", command=self.delete_result).pack(side="right", padx=4)
+        ttk.Button(nav, text="Użyj jako zdjęcie wejściowe", command=self.use_result_as_input).pack(side="right")
+        ttk.Button(nav, text="Pokaż prompt", command=self.result_to_prompt).pack(side="right", padx=4)
+
+        zr = ttk.Frame(right)
+        zr.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        ttk.Button(zr, text="Dopasuj do okna", command=lambda: self.viewer.fit()).pack(side="left")
+        ttk.Button(zr, text="100%", width=6, command=lambda: self.viewer.actual()).pack(side="left", padx=4)
+        ttk.Button(zr, text="＋", width=3, command=lambda: self.viewer.zoom_to(self.viewer.scale * 1.25)).pack(side="left")
+        ttk.Button(zr, text="－", width=3, command=lambda: self.viewer.zoom_to(self.viewer.scale / 1.25)).pack(side="left", padx=4)
+        ttk.Label(zr, textvariable=self.zoom_var, width=22).pack(side="left", padx=6)
+        ttk.Label(zr, text="Kółko myszy = zoom · przeciąganie = przesuwanie · dwuklik = dopasuj",
+                  foreground=DIM).pack(side="right")
+
+        # pasek stanu
+        bar = ttk.Frame(self, padding=(8, 2))
+        bar.grid(row=1, column=0, columnspan=2, sticky="ew")
+        self.lbl_comfy = tk.Label(bar, text="● ComfyUI", fg="#c0392b")
+        self.lbl_comfy.pack(side="left")
+        ttk.Button(bar, text="Start", width=6, command=self.start_comfy).pack(side="left", padx=(2, 12))
+        self.lbl_lm = tk.Label(bar, text="● LM Studio", fg="#c0392b")
+        self.lbl_lm.pack(side="left")
+        ttk.Button(bar, text="Start", width=6, command=self.start_lm).pack(side="left", padx=(2, 12))
+        self.status_var = tk.StringVar(value="Gotowe.")
+        ttk.Label(bar, textvariable=self.status_var).pack(side="left", padx=10)
+        self.bind("<Control-Shift-V>", lambda e: self.paste_image())
+        self.bind("<Control-s>", lambda e: self.save_result())
+
+    # ---------- pomocnicze ----------
+    def status(self, text):
+        self.status_var.set(text)
+
+    def _on_exc(self, exc, val, tb):
+        messagebox.showerror("Błąd programu", f"{exc.__name__}: {val}")
+
+    def get_prompt(self):
+        return self.prompt.get("1.0", "end").strip()
+
+    def set_prompt(self, text):
+        self.prompt.delete("1.0", "end")
+        self.prompt.insert("1.0", text)
+
+    def get_pl(self):
+        return self.pl.get("1.0", "end").strip()
+
+    def _show(self, label, path, w, h):
+        try:
+            img = Image.open(path)
+            img.thumbnail((max(w, 50), max(h, 50)))
+            photo = ImageTk.PhotoImage(img)
+        except Exception as e:
+            label.config(image="", text=f"Nie można otworzyć: {e}")
+            return
+        label.config(image=photo, text="")
+        self._refs[label] = photo
+
+    # ---------- zdjecie wejsciowe ----------
+    def set_input(self, path):
+        self.input_path = Path(path)
+        self._show(self.in_label, self.input_path, 510, 220)
+        self.status(f"Zdjęcie: {self.input_path.name}")
+
+    def clear_input(self):
+        self.input_path = None
+        self.in_label.config(image="", text="Brak zdjęcia")
+        self._refs.pop(self.in_label, None)
+
+    def pick_image(self):
+        d = DATA / "wejscie"
+        d.mkdir(exist_ok=True)
+        p = filedialog.askopenfilename(initialdir=d, filetypes=IMG_TYPES)
+        if p:
+            self.set_input(p)
+
+    def paste_image(self):
+        clip = ImageGrab.grabclipboard()
+        if isinstance(clip, Image.Image):
+            d = DATA / "wejscie"
+            d.mkdir(exist_ok=True)
+            p = d / f"schowek_{time.strftime('%Y%m%d_%H%M%S')}.png"
+            clip.convert("RGB").save(p)
+            self.set_input(p)
+        elif isinstance(clip, list) and clip:
+            self.set_input(clip[0])
+        else:
+            messagebox.showinfo("Schowek", "W schowku nie ma obrazu.")
+
+    def _on_drop(self, event):
+        files = self.tk.splitlist(event.data)
+        if files:
+            self.set_input(files[0])
+
+    # ---------- prompt: plik ----------
+    def load_prompt(self):
+        d = DATA / "prompty"
+        d.mkdir(exist_ok=True)
+        p = filedialog.askopenfilename(initialdir=d, filetypes=[("Tekst", "*.txt"), ("Wszystkie", "*.*")])
+        if p:
+            self.set_prompt(Path(p).read_text(encoding="utf-8").strip())
+
+    def save_prompt(self):
+        d = DATA / "prompty"
+        d.mkdir(exist_ok=True)
+        p = filedialog.asksaveasfilename(initialdir=d, defaultextension=".txt", filetypes=[("Tekst", "*.txt")])
+        if p:
+            Path(p).write_text(self.get_prompt(), encoding="utf-8")
+            self.status(f"Zapisano: {Path(p).name}")
+
+    # ---------- praca w tle ----------
+    def bg(self, label, fn, done=None):
+        if self.busy:
+            self.status("Poczekaj - poprzednia operacja jeszcze trwa.")
+            return
+        self.busy = True
+        self._done = done
+        self._t0 = time.time()
+        self._stage = label
+        self._set_indeterminate()
+        self.status(label)
+
+        def work():
+            try:
+                res = fn()
+            except SystemExit as e:
+                self.q.put(("error", str(e.code) if e.code else "Przerwano."))
+            except Exception as e:
+                self.q.put(("error", f"{type(e).__name__}: {e}"))
+            else:
+                self.q.put(("ok", res))
+            finally:
+                self.q.put(("idle", None))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _poll(self):
+        try:
+            while True:
+                kind, val = self.q.get_nowait()
+                if kind == "status":
+                    self.status(val)
+                elif kind == "stage":
+                    self._on_stage(val)
+                elif kind == "prompt":
+                    self.set_prompt(val)
+                elif kind == "result":
+                    self.add_result(val)
+                elif kind == "ok":
+                    if self._done:
+                        self._done(val)
+                elif kind == "error":
+                    self.status("Błąd.")
+                    messagebox.showerror("Błąd", val)
+                elif kind == "idle":
+                    self.busy = False
+                    self._reset_bar()
+                elif kind == "svc":
+                    self._apply_services(val)
+        except queue.Empty:
+            pass
+        self.after(100, self._poll)
+
+    def _use_llm(self):
+        name = self.llm_var.get().strip()
+        if name:
+            os.environ["LLM_MODEL"] = name
+        else:
+            os.environ.pop("LLM_MODEL", None)
+
+    # ---------- pasek postepu ----------
+    def _set_indeterminate(self):
+        if str(self.progress["mode"]) != "indeterminate":
+            self.progress.stop()
+            self.progress.config(mode="indeterminate", value=0)
+        self.progress.start(12)
+
+    def _set_determinate(self, pct):
+        if str(self.progress["mode"]) != "determinate":
+            self.progress.stop()
+            self.progress.config(mode="determinate")
+        self.progress["value"] = max(0, min(100, pct))
+
+    def _reset_bar(self):
+        self.progress.stop()
+        self.progress.config(mode="determinate", value=0)
+        if self._t0:
+            self.stage_var.set(f"Zakończono · łącznie {int(time.time() - self._t0)} s")
+        self._t0 = None
+
+    def _on_stage(self, val):
+        text, pct = val
+        self._stage = text
+        if pct is None:
+            self._set_indeterminate()
+        else:
+            self._set_determinate(pct)
+
+    def _tick(self):
+        if self.busy and self._t0:
+            self.stage_var.set(f"{self._stage} · {int(time.time() - self._t0)} s")
+        self.after(500, self._tick)
+
+    # ---------- akcje LLM ----------
+    def do_describe(self):
+        if not self.input_path:
+            messagebox.showinfo("Zdjęcie", "Najpierw dodaj zdjęcie (przeciągnij, wybierz lub wklej).")
+            return
+        path = self.input_path
+
+        def fn():
+            desc = G.describe_image(path)
+            pdir = DATA / "prompty"
+            pdir.mkdir(exist_ok=True)
+            (pdir / (path.stem + ".txt")).write_text(desc, encoding="utf-8")
+            return desc
+
+        self.bg("Model wizji opisuje zdjęcie…", fn, lambda d: (self.set_prompt(d), self.status("Opis bazowy gotowy - edytuj go lub generuj.")))
+
+    def do_idea(self):
+        idea = self.get_pl()
+        if not idea:
+            messagebox.showinfo("Pomysł", "Wpisz pomysł po polsku w polu 3.")
+            return
+        self._use_llm()
+        fam = self.model_var.get()
+        self.bg("Model językowy pisze prompt…", lambda: G.expand_prompt(idea, fam),
+                lambda d: (self.set_prompt(d), self.status("Prompt gotowy.")))
+
+    def do_merge(self):
+        base, change = self.get_prompt(), self.get_pl()
+        if not change:
+            messagebox.showinfo("Zmiana", "Wpisz po polsku, co zmienić (pole 3).")
+            return
+        if not base:
+            return self.do_idea()
+        self._use_llm()
+        self.bg("Model językowy stosuje zmianę…", lambda: G.merge_prompt(base, change),
+                lambda d: (self.set_prompt(d), self.status("Prompt zaktualizowany.")))
+
+    def do_translate(self):
+        text = self.get_prompt()
+        if not text:
+            messagebox.showinfo("Tłumaczenie", "Pole promptu jest puste - wpisz tekst po polsku.")
+            return
+        self._use_llm()
+        self.bg("Tłumaczę na angielski…", lambda: G.translate_prompt(text),
+                lambda d: (self.set_prompt(d), self.status("Przetłumaczone - sprawdź i generuj.")))
+
+    def _make_handler(self, i, n):
+        st = {"t1": None, "v1": 0}
+
+        def ev(kind, v, m, cls):
+            band, txt = None, None
+            if kind == "start":
+                band, txt = 2, "ComfyUI rozpoczął pracę…"
+            elif kind == "cached":
+                band, txt = 20, "Modele już w pamięci - pomijam wczytywanie"
+            elif kind == "node":
+                if cls in LOAD_NODES:
+                    band, txt = 8, "Wczytuję modele do pamięci (pierwszy raz trwa dłużej)…"
+                elif cls in ENC_NODES:
+                    band, txt = 22, "Koduję prompt…"
+                elif cls in SAMP_NODES:
+                    band, txt = 25, "Rysuję obraz…"
+                elif cls == "VAEDecode":
+                    band, txt = 92, "Dekoduję obraz…"
+                elif cls == "SaveImage":
+                    band, txt = 97, "Zapisuję obraz…"
+            elif kind == "progress":
+                band = 25 + 65 * v / max(m, 1)
+                txt = f"Rysuję obraz: krok {v}/{m}"
+                now = time.time()
+                if st["t1"] is None or v <= st["v1"]:
+                    st["t1"], st["v1"] = now, v
+                else:
+                    eta = (now - st["t1"]) / (v - st["v1"]) * (m - v)
+                    txt += f" (jeszcze ok. {int(eta)} s)"
+            if txt:
+                self.q.put(("stage", (f"Obraz {i + 1}/{n}: {txt}", (100 * i + band) / n)))
+
+        return ev
+
+    # ---------- generowanie ----------
+    def do_generate(self):
+        pos = self.get_prompt()
+        if not pos:
+            messagebox.showinfo("Prompt", "Prompt jest pusty.")
+            return
+        model = self.model_var.get()
+        try:
+            n = max(1, int(self.n_var.get()))
+        except Exception:
+            n = 1
+        s = self.seed_var.get().strip()
+        seed0 = int(s) if s.isdigit() else random.randint(0, 2**32 - 1)
+
+        auto = self.auto_tr.get()
+        self._use_llm()
+
+        def fn():
+            text = pos
+            if auto and needs_translation(pos):
+                self.q.put(("stage", ("Tłumaczę prompt na angielski…", None)))
+                text = G.translate_prompt(pos)
+                self.q.put(("prompt", text))
+            base = G.CFG["comfyui"]["url"].rstrip("/")
+            outdir = DATA / "output"
+            outdir.mkdir(exist_ok=True)
+            for i in range(n):
+                seed = seed0 + i
+                self.q.put(("stage", (f"Obraz {i + 1}/{n} (seed {seed}): wysyłam do ComfyUI…", 100 * i / n)))
+                wf = G.BUILDERS[model](text, G.CFG["negative_prompt"], seed, G.CFG["generation"])
+                imgs = G.run_comfy(wf, self._make_handler(i, n))
+                for im in imgs:
+                    qs = f"filename={im['filename']}&subfolder={im['subfolder']}&type={im['type']}"
+                    data = G.http(f"{base}/view?{qs}")
+                    p = outdir / f"{time.strftime('%Y%m%d_%H%M%S')}_{model}_s{seed}.png"
+                    p.write_bytes(data)
+                    p.with_suffix(".txt").write_text(text, encoding="utf-8")
+                    self.q.put(("result", str(p)))
+            return f"Gotowe: {n} obr."
+
+        self.bg("Start generowania…", fn, lambda r: self.status(r))
+
+    # ---------- wyniki ----------
+    def add_result(self, path):
+        self.results.append(path)
+        self.res_idx = len(self.results) - 1
+        self._show_result()
+
+    def _show_result(self):
+        if not self.results or self.res_idx < 0:
+            return
+        p = Path(self.results[self.res_idx])
+        try:
+            self.viewer.set_image(p)
+        except Exception as e:
+            self.status(f"Nie można otworzyć obrazu: {e}")
+        self.res_info.config(text=f"{self.res_idx + 1}/{len(self.results)}  {p.name}")
+
+    def _on_zoom(self, scale, fit):
+        if scale is None:
+            self.zoom_var.set("")
+        else:
+            self.zoom_var.set(f"{scale * 100:.0f}%" + ("  (dopasowano)" if fit else ""))
+
+    def nav(self, d):
+        if self.results:
+            self.res_idx = (self.res_idx + d) % len(self.results)
+            self._show_result()
+
+    def save_result(self):
+        if not self.results:
+            messagebox.showinfo("Zapisz", "Nie ma jeszcze wygenerowanego obrazu.")
+            return
+        src = Path(self.results[self.res_idx])
+        start = Path.home() / "Pictures"
+        p = filedialog.asksaveasfilename(
+            initialdir=start if start.exists() else Path.home(), initialfile=src.name, defaultextension=".png",
+            filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg *.jpeg"), ("WebP", "*.webp")])
+        if not p:
+            return
+        dst = Path(p)
+        ext = dst.suffix.lower()
+        if ext in (".jpg", ".jpeg"):
+            Image.open(src).convert("RGB").save(dst, quality=95)
+        elif ext == ".webp":
+            Image.open(src).save(dst, quality=95)
+        else:
+            shutil.copyfile(src, dst)
+        self.status(f"Zapisano: {dst}")
+
+    def use_result_as_input(self):
+        if self.results:
+            self.set_input(self.results[self.res_idx])
+
+    def result_to_prompt(self):
+        if not self.results:
+            return
+        t = Path(self.results[self.res_idx]).with_suffix(".txt")
+        if t.exists():
+            self.set_prompt(t.read_text(encoding="utf-8").strip())
+            self.status("Wczytano prompt tego obrazu.")
+
+    def delete_result(self):
+        if not self.results:
+            return
+        p = Path(self.results[self.res_idx])
+        if not messagebox.askyesno("Usuń", f"Usunąć {p.name} razem z plikiem promptu?\n(Folder jest synchronizowany z Dropboxem.)"):
+            return
+        for f in (p, p.with_suffix(".txt")):
+            try:
+                f.unlink()
+            except FileNotFoundError:
+                pass
+        del self.results[self.res_idx]
+        self.res_idx = min(self.res_idx, len(self.results) - 1)
+        if self.results:
+            self._show_result()
+        else:
+            self.viewer.clear()
+            self.res_info.config(text="—")
+
+    # ---------- uslugi (ComfyUI / LM Studio) ----------
+    def check_services(self):
+        def work():
+            res = {"comfy": False, "lm": False, "llms": []}
+            try:
+                G.http(G.CFG["comfyui"]["url"].rstrip("/") + "/system_stats", timeout=2)
+                res["comfy"] = True
+            except Exception:
+                pass
+            try:
+                root = G.CFG["lmstudio"]["url"].rstrip("/")
+                root = root[:-3] if root.endswith("/v1") else root
+                data = G.http(root + "/api/v0/models", timeout=2)["data"]
+                res["lm"] = True
+                res["llms"] = [m["id"] for m in data if m.get("type") == "llm"]
+            except Exception:
+                pass
+            self.q.put(("svc", res))
+
+        threading.Thread(target=work, daemon=True).start()
+        self.after(10000, self.check_services)
+
+    def _apply_services(self, r):
+        self.lbl_comfy.config(fg="#27ae60" if r["comfy"] else "#c0392b")
+        self.lbl_lm.config(fg="#27ae60" if r["lm"] else "#c0392b")
+        if r["llms"]:
+            self.llm_combo.config(values=r["llms"])
+            if not self.llm_var.get():
+                self.llm_var.set(r["llms"][0])
+
+    def start_comfy(self):
+        subprocess.Popen(["cmd", "/c", "start_comfyui.bat"], cwd=HERE, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        self.status("Uruchamiam ComfyUI (okno konsoli) - poczekaj, aż kropka zazieleni się.")
+
+    def start_lm(self):
+        subprocess.Popen("lms server start", shell=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.status("Uruchamiam serwer LM Studio…")
+
+
+if __name__ == "__main__":
+    App().mainloop()

@@ -1,0 +1,159 @@
+# AI Images – lokalny generator obrazów (okno + linia poleceń)
+
+Program do tworzenia fotorealistycznych obrazów **w całości lokalnie** na laptopie ASUS ProArt PX13
+(Ryzen AI Max+ 395, 128 GB RAM, Radeon 8060S, Windows 11). Łączy trzy elementy:
+
+```
+ opis po polsku / zdjęcie
+        │
+        ▼
+ LM Studio (serwer :1234)               ComfyUI (serwer :8188)
+ ├─ model językowy (Qwen 27B)  ──prompt──▶ model obrazów Z-Image Turbo ──▶ PNG w output\
+ └─ model wizji (Qwen3-VL 8B)
+        ▲
+        └── okno gui.py lub skrypt generate.py spinają całość
+```
+
+- `generate.py` – logika (komunikacja z LM Studio i ComfyUI) oraz **linia poleceń**. Tylko biblioteka standardowa Pythona.
+- `gui.py` – **okno w trybie ciemnym** (tkinter) korzystające z `generate.py`.
+- `config.json` – cała konfiguracja i prompty systemowe.
+
+## Zasady użycia (wbudowane)
+- Wyłącznie **fikcyjne postacie dorosłe (18+)**. Prompty systemowe każą modelowi traktować wszystkie osoby jako dorosłe.
+- Model wizji przerywa opis, gdy osoba na zdjęciu wygląda na nieletnią (odpowiedź `REFUSED`).
+- Bez odtwarzania wizerunku prawdziwych osób; zdjęcia służą jako inspiracja sceny, stylu i oświetlenia.
+
+## Struktura katalogów
+```
+Projekt AI Images\            (katalog projektu, synchronizowany z Dropboxem)
+├─ generator\                 ← kod programu (ten katalog)
+│  ├─ gui.py  generate.py  config.json
+│  ├─ gui.bat  gen.bat  start_comfyui.bat  start_lmstudio_server.bat
+│  └─ README.md               ← ten plik
+├─ output\                    wyniki: RRRRMMDD_GGMMSS_model_sSEED.png + .txt z promptem (poza gitem)
+├─ prompty\                   zapisane opisy bazowe i prompty (poza gitem)
+├─ wejscie\                   zdjęcia wejściowe, np. z Groka (poza gitem)
+├─ docs\                      dziennik.md, zrzuty ekranu, kopie zapasowe
+├─ gen.bat gui.bat …          skróty przekierowujące do generator\ (stare polecenia nadal działają)
+└─ README.md                  instrukcja krok po kroku dla użytkownika
+Poza Dropboxem: C:\work\ComfyUI (silnik + modele obrazów), C:\work\comfyui-venv (Python 3.12),
+                %USERPROFILE%\.lmstudio\models (modele językowe)
+```
+
+## Wymagania i instalacja środowiska
+1. **Python 3.12** w `C:\work\comfyui-venv` (koła ROCm dla Windows są tylko dla cp312). Wymagane pakiety w tym środowisku:
+   PyTorch 2.9.1 + ROCm 7.2.1 (z `repo.radeon.com`), Pillow, aiohttp (z ComfyUI), `tkinterdnd2` (przeciąganie plików).
+   **Nie instaluj `torch` z PyPI w tym środowisku** – nadpisze wersję AMD.
+2. **ComfyUI 0.46.0** w `C:\work\ComfyUI`; modele: `diffusion_models\z_image_turbo_bf16.safetensors`,
+   `text_encoders\qwen_3_4b.safetensors`, `vae\ae.safetensors`.
+3. **LM Studio 0.4.28** (serwer API :1234, narzędzie `lms`). Modele:
+   `qwen3.8-27b-unleashed` (domyślny LLM), `gemma-4-31b-it-uncensored` (alternatywa),
+   `qwen3-vl-8b-instruct-abliterated-v2.0` (wizja; plik `mmproj` obok modelu).
+   Uwaga: **Bionic** to osobna aplikacja zespołu LM Studio – do tego projektu nie jest używana.
+
+## Uruchamianie
+| Co | Jak |
+|---|---|
+| Okno | dwuklik `gui.bat` (w `generator\` lub w katalogu projektu) |
+| Linia poleceń | `.\gen.bat "opis" [opcje]` w PowerShellu |
+| ComfyUI | przycisk **Start** w oknie albo `start_comfyui.bat` |
+| LM Studio (serwer) | przycisk **Start** w oknie albo `start_lmstudio_server.bat` |
+
+## Okno (gui.py) – funkcje
+Okno ma dwie kolumny: po lewej cztery sekcje pracy, po prawej podgląd wyniku. Na dole pasek stanu.
+
+### 1. Zdjęcie do opracowania promptu (opcjonalnie)
+- Zdjęcie dodajesz: **przeciągnięciem pliku** na ramkę, przyciskiem **Wybierz…** (domyślnie folder `wejscie\`)
+  lub **Wklej ze schowka** (np. obraz skopiowany z przeglądarki; zapisywany jako `wejscie\schowek_*.png`; skrót Ctrl+Shift+V).
+- **Opisz zdjęcie → prompt**: model wizji pisze angielski opis sceny (osoby, ubranie, otoczenie, światło, obiektyw,
+  nastrój) i wpisuje go do pola 2; kopia trafia do `prompty\NAZWA.txt`.
+- **Wyczyść** usuwa zdjęcie z okna.
+
+### 2. Prompt (angielski) – edytuj swobodnie
+- Pole tekstowe, które jest **dokładnie tym, co zostanie użyte do generowania**. Możesz je pisać i poprawiać ręcznie.
+- **Wczytaj… / Zapisz…** – prompt z/do pliku `.txt` (domyślnie `prompty\`). **Wyczyść** opróżnia pole.
+- **Przetłumacz na angielski** – wierne tłumaczenie tekstu z pola (bez rozbudowy, bez łagodzenia i bez cenzury).
+  Dzięki temu prompt można pisać po polsku.
+
+### 3. Polecenie po polsku
+- **Pomysł → nowy prompt**: tłumaczy i rozbudowuje krótki polski pomysł w pełny angielski prompt
+  (kamera, obiektyw, światło, faktury, nastrój).
+- **Zastosuj zmianę do promptu**: nanosi polską zmianę (np. „zmień kurtkę na zieloną i dodaj mewę”) na prompt z pola 2,
+  zachowując resztę. Jeśli pole 2 jest puste, działa jak „Pomysł → nowy prompt”.
+
+### 4. Generowanie
+- **Model obrazu** (`zimage` lub `sdxl`), **Ile obrazów** (1–8; każdy z kolejnym seedem), **Seed** (puste = losowy),
+  **Model językowy** (lista pobrana z LM Studio; zmienia model użyty do tłumaczeń i zmian promptu).
+- Pole **„Tłumacz prompt na angielski przed generowaniem”** (domyślnie włączone): jeśli prompt wygląda na polski
+  (polskie litery albo brak typowych angielskich słów), jest tłumaczony automatycznie, a angielska wersja trafia do pola 2 i do pliku `.txt`.
+- **GENERUJ ▶** – uruchamia generowanie w ComfyUI.
+- **Podgląd postępu**: pasek i linia stanu pokazują etap (tłumaczenie → wysyłka → wczytywanie modeli → kodowanie promptu →
+  rysowanie „krok X/Y” z szacowanym czasem do końca → dekodowanie → zapis) oraz łączny czas. Dane pochodzą z websocketu ComfyUI.
+  Przy operacjach modelu językowego pasek pokazuje pracę bez kroków, ale z licznikiem czasu.
+- W trakcie pracy kolejne operacje są blokowane (jedna naraz); błędy pokazują się w oknie dialogowym.
+
+### Podgląd wyniku (prawa strona)
+- **Zoom kółkiem myszy** (względem kursora, 2%–1600%), **przesuwanie** lewym przyciskiem, **dwuklik** = dopasuj do okna.
+  Przyciski: **Dopasuj do okna**, **100%** (piksel do piksela), **＋ / －**; wskaźnik pokazuje bieżące powiększenie.
+- Strzałki **◀ ▶** przeglądają obrazy z bieżącej sesji; nazwa pliku jest widoczna obok.
+- **Pokaż prompt** wczytuje prompt obrazu do pola 2 (do dalszych poprawek).
+- **Użyj jako zdjęcie wejściowe** przenosi wynik do sekcji 1 (iteracyjne poprawki: opis → zmiana → generowanie).
+- **Zapisz jako…** (Ctrl+S) – kopia obrazu w dowolnym miejscu jako PNG, JPEG (jakość 95) lub WebP; oryginał zostaje w `output\`.
+- **Usuń ten obraz** – kasuje plik PNG i towarzyszący `.txt` (po potwierdzeniu; folder jest synchronizowany z Dropboxem).
+- **Folder output** otwiera katalog z wynikami.
+
+### Pasek stanu
+Zielone kropki **ComfyUI** i **LM Studio** (odświeżane co 10 s) oraz przyciski **Start** uruchamiające oba serwery.
+
+### Wygląd
+Ciemny motyw (własna paleta, ciemny pasek tytułu Windows, ostrość przy skalowaniu ekranu); okno nie jest większe niż ekran.
+
+## Linia poleceń (generate.py / gen.bat)
+```
+gen.bat "opis po polsku"                      pełny tor: LLM → prompt → obraz
+gen.bat "prompt EN" --no-llm                  bez LLM, własny prompt angielski
+gen.bat "opis" --n 4 --seed 123               4 obrazy, powtarzalne seedy
+gen.bat "opis" --model sdxl                   inny model obrazów
+gen.bat --opisz "wejscie\foto.png"            tylko opis zdjęcia → prompty\foto.txt
+gen.bat --z-pliku "prompty\foto.txt"          generuj z (edytowanego) pliku promptu
+gen.bat --z-obrazu "foto.png" "zmiana PL"     opis zdjęcia + zmiana + generowanie
+```
+Zmienne środowiskowe: `LLM_MODEL` (tymczasowo inny model językowy, np. `$env:LLM_MODEL="gemma-4-31b-it-uncensored"`),
+`VISION_MODEL` (inny model wizji). Wynik: `output\RRRRMMDD_GGMMSS_model_sSEED.png` + `.txt` z promptem.
+
+## Konfiguracja (config.json)
+| Klucz | Znaczenie |
+|---|---|
+| `model` | domyślny model obrazów (`zimage`) |
+| `comfyui.url` | adres ComfyUI (`http://127.0.0.1:8188`) |
+| `lmstudio.url` | adres serwera LM Studio (`http://127.0.0.1:1234/v1`) |
+| `lmstudio.model` | domyślny model językowy (`qwen3.8-27b-unleashed`; puste = pierwszy z listy) |
+| `lmstudio.vision_model` | model wizji (puste = pierwszy model typu `vlm`) |
+| `lmstudio.temperature` | temperatura LLM (0.7) |
+| `lmstudio.reasoning_effort` | `"none"` wyłącza „myślenie” modeli (prompt w ~9 s zamiast ~3 min) |
+| `generation.width/height` | rozmiar obrazu (1024×1024) |
+| `sdxl.checkpoint` | plik checkpointu dla `--model sdxl` |
+| `negative_prompt` | negatywny prompt (nie dotyczy Z-Image) |
+| `system_prompts.*` | `default`, `zimage`, `chroma`, `vision`, `merge`, `translate` – instrukcje dla modeli |
+
+## Wydajność (zmierzona na tym laptopie)
+- Z-Image Turbo 1024×1024: 8 kroków po ok. 4,2 s ≈ **35–38 s** na obraz.
+- Prompt z LLM (z wyłączonym myśleniem): Qwen 27B ≈ 9 s (13 tok/s), Gemma 31B ≈ 11 s (9 tok/s).
+- Pierwsze użycie modelu dodaje czas wczytywania (model wizji ok. +10 s, Qwen 27B ok. +20 s).
+- Pełny tor w oknie (zdjęcie → opis → zmiana → obraz): ok. 90 s.
+
+## Rozwiązywanie problemów
+- **„Connection refused” :8188 / :1234** – uruchom ComfyUI / serwer LM Studio (przyciski Start).
+- **Brak modelu z wizją** – pobierz model VL razem z plikiem `mmproj` (LM Studio pokazuje go wtedy jako `vlm`).
+- **Prompt ucięty** – zbyt mały `max_tokens` albo włączone „myślenie”; sprawdź `reasoning_effort: "none"`.
+- **Małe modele (np. Qwen 9B) mylą polskie słowa** (słoń → człowiek) – używaj 27B lub Gemmy 31B.
+- **Błąd pamięci przy obrazie** – zamknij ciężkie programy albo zmniejsz rozmiar w `config.json`.
+- **Polskie znaki w PowerShellu** – przy zapisie plików z konsoli używaj kodowania UTF-8 (BOM-less).
+
+## Znane ograniczenia
+- Opis zdjęcia odtwarza **podobną scenę**, nie ten sam kadr (do zachowania kompozycji potrzebne img2img/ControlNet – niedodane).
+- Brak obsługi LoRA. Chroma1-HD została usunięta (548 s na obraz).
+- Model wizji nie rozpoznaje osób z imienia i nie powinien być używany do odtwarzania wizerunków prawdziwych osób.
+
+## Historia
+Szczegółowy dziennik prac i pomiarów: `..\docs\dziennik.md`.
