@@ -3,7 +3,7 @@
 
 Uruchom: gui.bat. Korzysta z generate.py (LM Studio + ComfyUI muszą działać).
 """
-import os, sys, time, math, random, threading, queue, subprocess, ctypes, shutil
+import os, sys, re, time, math, random, threading, queue, subprocess, ctypes, shutil
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent      # katalog programu (generator\)
 DATA = HERE.parent                              # katalog projektu: output\, prompty\, wejscie\
 sys.path.insert(0, str(HERE))
 import generate as G
+import historia as H
 
 try:
     from tkinterdnd2 import TkinterDnD, DND_FILES
@@ -174,12 +175,15 @@ class App(BaseTk):
     def __init__(self):
         super().__init__()
         self._dark()
-        self.title("AI Images - generator")
+        self.title("AI Images Generator")
         self.q = queue.Queue()
         self.busy = False
         self._done = None
         self.input_path = None
         self.results = []
+        self.history = []      # historia zmian - tylko biezaca sesja
+        self.cur_code = ""
+        self.cur_text = ""
         self.res_idx = -1
         self._refs = {}
         self._t0 = None
@@ -205,8 +209,10 @@ class App(BaseTk):
             self.do_merge()  # pole 2 puste -> do_merge sam przechodzi na "Pomysl -> nowy prompt"
         return "break"
 
-    def _prompt_changed(self, text, msg):
+    def _prompt_changed(self, text, msg, kind=None, command=""):
         self.set_prompt(text)
+        if kind:
+            self._reg_prompt(text, kind, command, parent=(self.cur_code if kind == "zmiana" else ""))
         self.set_pl("")  # polecenie zostalo wdrozone w prompcie (Ctrl+Z w polu 3 je przywroci)
         if self.auto_gen.get():
             self.status(msg + " Generuję nowy obraz...")
@@ -215,8 +221,54 @@ class App(BaseTk):
             self.status(msg)
 
     # ---------- automatyka: nowe zdjecie + puste pola -> opisz i generuj ----------
+    def _find_prompt_for_image(self, path):
+        """Szuka gotowego promptu obrazu: plik .txt obok obrazu albo prompty/KOD.txt (kod z nazwy pliku).
+        Zwraca (tekst, kod) lub None."""
+        p = Path(path)
+        m = re.match(r"^(\d{8}-\d{3})", p.stem)
+        code = m.group(1) if m else ""
+        txt = ""
+        side = p.with_suffix(".txt")
+        if side.exists():
+            try:
+                txt = side.read_text(encoding="utf-8").strip()
+            except Exception:
+                txt = ""
+        if not txt and code:
+            d = H.load_prompt_file(DATA, code)
+            if d:
+                txt = d["text"]
+        if not txt:
+            return None
+        if code and not H.load_prompt_file(DATA, code):
+            code = ""
+        return txt, code
+
     def _maybe_auto(self):
         if not self.auto_run.get() or not self.input_path:
+            return
+        found = self._find_prompt_for_image(self.input_path)
+        if found:
+            if self.busy:
+                self.status("Zdjęcie wczytane, ale trwa inna operacja - automatyka pominięta.")
+                return
+            text, code = found
+            self._sync_manual()  # nie gub recznych zmian w polu 2
+            self.set_prompt(text)
+            self.set_pl("")
+            if code:
+                # wczytany prompt jest promptem ORYGINALNYM (baza do porownan w historii)
+                if not any(e["code"] == code for e in self.history):
+                    self.history.append({"code": code, "time": time.strftime("%H:%M:%S"),
+                                         "kind": "wczytany z obrazu (baza)", "command": "", "text": text.strip(),
+                                         "parent": "", "source": str(self.input_path),
+                                         "images": [str(self.input_path)]})
+                    self.q.put(("hist", None))
+                self.cur_code, self.cur_text = code, text.strip()
+            else:
+                self._reg_prompt(text, "wczytany z obrazu", source=str(self.input_path), parent="")
+            self._open_result(str(self.input_path))  # ten sam obraz w oknie wynikowym (bez generowania)
+            self.status("Wczytano obraz i jego prompt (kod %s) - nie generuję. Zmień prompt albo kliknij GENERUJ." % (code or "-"))
             return
         if self.get_prompt().strip() or self.get_pl().strip():
             self.status("Zdjęcie wczytane (pola promptu nie są puste - automatyka pominięta).")
@@ -225,6 +277,244 @@ class App(BaseTk):
             self.status("Zdjęcie wczytane, ale trwa inna operacja - automatyka pominięta. Kliknij 'Opisz zdjęcie'.")
             return
         self.do_describe(auto_generate=True)
+
+    # ---------- kody promptow i historia zmian (tylko biezaca sesja) ----------
+    def _reg_prompt(self, text, kind, command="", source="", parent=None):
+        """Nadaje kod angielskiemu promptowi, zapisuje prompty/KOD.txt i dopisuje wpis do historii sesji."""
+        if parent is None:
+            parent = self.cur_code
+        code = H.save_prompt(DATA, text, kind, command, str(source or ""), parent or "")
+        self.history.append({"code": code, "time": time.strftime("%H:%M:%S"), "kind": kind, "command": command,
+                             "text": text.strip(), "parent": parent or "", "source": str(source or ""), "images": []})
+        self.cur_code, self.cur_text = code, text.strip()
+        self.q.put(("hist", None))
+        return code
+
+    def _sync_manual(self):
+        """Jesli prompt w polu 2 zostal zmieniony recznie, zapisuje go jako osobna wersje z nowym kodem."""
+        t = self.get_prompt()
+        if t and t != self.cur_text:
+            self._reg_prompt(t, "ręczna edycja", parent=self.cur_code)
+
+    def _attach_image(self, code, path):
+        for e in self.history:
+            if e["code"] == code:
+                e["images"].append(path)
+        self.q.put(("hist", None))
+
+    def _open_result(self, path):
+        if path not in self.results:
+            self.results.append(path)
+        self.res_idx = self.results.index(path)
+        self._show_result()
+
+    def open_history(self):
+        old = getattr(self, "_hist_win", None)
+        try:
+            if old is not None and old.winfo_exists():
+                old.lift()
+                old.focus_force()
+                self._hist_refresh()
+                return
+        except Exception:
+            pass
+        top = tk.Toplevel(self)
+        self._hist_win = top
+        top.title("Historia zmian (bieżąca sesja)")
+        top.configure(bg=BG)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = int(sw * 0.78), int(sh * 0.8)
+        top.geometry(f"{w}x{h}+{(sw - w) // 2}+{max((sh - h) // 3, 0)}")
+        top.minsize(900, 520)
+        st = ttk.Style(self)
+        st.configure("Treeview", background=ENTRY, fieldbackground=ENTRY, foreground=FG, rowheight=26, bordercolor=BORDER)
+        st.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])
+        st.configure("Treeview.Heading", background=PANEL, foreground=FG, relief="flat")
+        top.columnconfigure(1, weight=1)
+        top.rowconfigure(0, weight=1)
+        left = ttk.Frame(top, padding=8)
+        left.grid(row=0, column=0, sticky="ns")
+        right = ttk.Frame(top, padding=8)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(3, weight=3)
+        right.rowconfigure(5, weight=1)
+
+        tv = ttk.Treeview(left, columns=("kod", "godz", "rodzaj", "cmd"), show="headings", height=20, selectmode="browse")
+        for c, t, wd in (("kod", "Kod", 105), ("godz", "Godz.", 62), ("rodzaj", "Rodzaj", 105), ("cmd", "Polecenie / opis", 250)):
+            tv.heading(c, text=t)
+            tv.column(c, width=wd, anchor="w")
+        vsb = ttk.Scrollbar(left, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=vsb.set)
+        tv.grid(row=0, column=0, sticky="ns")
+        vsb.grid(row=0, column=1, sticky="ns")
+        left.rowconfigure(0, weight=1)
+        self._hist_lock = False
+        scale = ttk.Scale(left, orient="horizontal", from_=0, to=1)
+        scale.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Label(left, text="Oś czasu: przesuń suwak lub użyj strzałek ↑ ↓ na liście", foreground=DIM,
+                  wraplength=460).grid(row=2, column=0, columnspan=2, sticky="w")
+
+        def mk_text(parent, height, scroll=False):
+            f = ttk.Frame(parent)
+            t = tk.Text(f, wrap="word", height=height, font=("Segoe UI", 10), bg=ENTRY, fg=FG, insertbackground=FG,
+                        selectbackground=ACCENT, relief="flat", highlightthickness=1, highlightbackground=BORDER,
+                        padx=8, pady=6, state="disabled")
+            if scroll:
+                sb = ttk.Scrollbar(f, orient="vertical", command=t.yview)
+                t.configure(yscrollcommand=sb.set)
+                sb.pack(side="right", fill="y")
+            t.pack(side="left", fill="both", expand=True)
+            return f, t
+
+        ttk.Label(right, text="Co chciałem:", font=("Segoe UI", 10, "bold")).grid(row=0, column=0, sticky="w")
+        f, self._hist_cmd = mk_text(right, 3)
+        f.grid(row=1, column=0, sticky="ew", pady=(2, 8))
+        ttk.Label(right, text="Co zostało wdrożone w prompcie angielskim (na zielono: dodane lub zmienione):",
+                  font=("Segoe UI", 10, "bold")).grid(row=2, column=0, sticky="w")
+        f, self._hist_new = mk_text(right, 8, scroll=True)
+        f.grid(row=3, column=0, sticky="nsew", pady=(2, 8))
+        self._hist_new.tag_configure("add", background="#1f4d2e", foreground="#d6f5dd")
+        ttk.Label(right, text="Usunięte lub zastąpione fragmenty:", font=("Segoe UI", 10, "bold")).grid(row=4, column=0, sticky="w")
+        f, self._hist_del = mk_text(right, 4, scroll=True)
+        f.grid(row=5, column=0, sticky="nsew", pady=(2, 8))
+        self._hist_del.tag_configure("del", foreground="#ff8a8a")
+        self._hist_del.tag_configure("dim", foreground=DIM)
+        ttk.Label(right, text="Obrazy z tego kodu (kliknij, żeby pokazać w oknie głównym):",
+                  font=("Segoe UI", 10, "bold")).grid(row=6, column=0, sticky="w")
+        self._hist_thumbs = ttk.Frame(right)
+        self._hist_thumbs.grid(row=7, column=0, sticky="ew", pady=(2, 8))
+        btns = ttk.Frame(right)
+        btns.grid(row=8, column=0, sticky="ew")
+        ttk.Button(btns, text="Zamknij", command=top.destroy).pack(side="right")
+        ttk.Button(btns, text="Przywróć ten prompt do pola 2", style="Accent.TButton",
+                   command=self._hist_restore).pack(side="right", padx=6)
+
+        def on_scale(v):
+            if self._hist_lock:
+                return
+            kids = tv.get_children()
+            i = int(round(float(v)))
+            if 0 <= i < len(kids):
+                tv.selection_set(kids[i])
+                tv.see(kids[i])
+
+        scale.configure(command=on_scale)
+        tv.bind("<<TreeviewSelect>>", self._hist_show)
+        top.bind("<Escape>", lambda e: top.destroy())
+        self._hist_tv, self._hist_scale, self._hist_n, self._hist_refs = tv, scale, 0, []
+        try:
+            top.update()
+            hwnd = ctypes.windll.user32.GetParent(top.winfo_id())
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
+        except Exception:
+            pass
+        self._hist_refresh()
+        tv.focus_set()
+
+    def _hist_alive(self):
+        w = getattr(self, "_hist_win", None)
+        try:
+            return w is not None and w.winfo_exists()
+        except Exception:
+            return False
+
+    def _hist_label(self, e):
+        if e["command"]:
+            return " ".join(e["command"].split())[:90]
+        if e["kind"] == "opis zdjęcia":
+            return "(opis zdjęcia: " + (Path(e["source"]).name if e["source"] else "?") + ")"
+        if e["kind"] == "ręczna edycja":
+            return "(ręczna edycja promptu w polu 2)"
+        return ""
+
+    def _hist_refresh(self):
+        if not self._hist_alive():
+            return
+        tv = self._hist_tv
+        old_sel = tv.selection()
+        grew = len(self.history) > self._hist_n
+        self._hist_n = len(self.history)
+        self._hist_lock = True
+        for iid in tv.get_children():
+            tv.delete(iid)
+        for e in self.history:
+            tv.insert("", "end", iid=e["code"], values=(e["code"], e["time"], e["kind"], self._hist_label(e)))
+        kids = tv.get_children()
+        self._hist_scale.configure(to=max(len(kids) - 1, 1))
+        self._hist_lock = False
+        if kids:
+            pick = kids[-1] if (grew or not old_sel or old_sel[0] not in kids) else old_sel[0]
+            tv.selection_set(pick)
+            tv.see(pick)
+            self._hist_show()
+
+    def _hist_set(self, widget, text):
+        widget.config(state="normal")
+        widget.delete("1.0", "end")
+        widget.insert("1.0", text)
+        widget.config(state="disabled")
+
+    def _hist_selected(self):
+        sel = self._hist_tv.selection()
+        if not sel:
+            return None
+        return next((x for x in self.history if x["code"] == sel[0]), None)
+
+    def _hist_show(self, _e=None):
+        e = self._hist_selected()
+        if not e:
+            return
+        kids = self._hist_tv.get_children()
+        self._hist_lock = True
+        try:
+            self._hist_scale.set(kids.index(e["code"]))
+        finally:
+            self._hist_lock = False
+        self._hist_set(self._hist_cmd, self._hist_label(e) or "-")
+        par = next((x for x in self.history if x["code"] == e["parent"]), None)
+        nt, dt = self._hist_new, self._hist_del
+        nt.config(state="normal")
+        nt.delete("1.0", "end")
+        dt.config(state="normal")
+        dt.delete("1.0", "end")
+        if par:
+            segs, removed = H.diff_words(par["text"], e["text"])
+            for txt, ch in segs:
+                nt.insert("end", txt, ("add",) if ch else ())
+            for r in removed:
+                dt.insert("end", "− " + r + "\n", "del")
+            if not removed:
+                dt.insert("end", "(nic nie usunięto)", "dim")
+        else:
+            nt.insert("end", e["text"])
+            dt.insert("end", "(to pierwsza wersja - nie ma poprzedniej do porównania)", "dim")
+        nt.config(state="disabled")
+        dt.config(state="disabled")
+        for c in self._hist_thumbs.winfo_children():
+            c.destroy()
+        self._hist_refs = []
+        for pth in e["images"]:
+            try:
+                im = Image.open(pth)
+                im.thumbnail((150, 150))
+                ph = ImageTk.PhotoImage(im)
+            except Exception:
+                continue
+            self._hist_refs.append(ph)
+            lb = tk.Label(self._hist_thumbs, image=ph, bg=BG, cursor="hand2", bd=0)
+            lb.pack(side="left", padx=(0, 6))
+            lb.bind("<Button-1>", lambda ev, p=pth: self._open_result(p))
+        if not e["images"]:
+            ttk.Label(self._hist_thumbs, text="(do tego kodu nie wygenerowano jeszcze obrazu)", foreground=DIM).pack(side="left")
+
+    def _hist_restore(self):
+        e = self._hist_selected()
+        if not e:
+            return
+        self.set_prompt(e["text"])
+        self.cur_code, self.cur_text = e["code"], e["text"]
+        self.status(f"Przywrócono prompt {e['code']} do pola 2.")
 
     # ---------- polskie tlumaczenie promptu (na zadanie) ----------
     def show_polish(self):
@@ -474,12 +764,8 @@ class App(BaseTk):
         ttk.Button(row, text="Wczytaj…", command=self.load_prompt).pack(side="left")
         ttk.Button(row, text="Zapisz…", command=self.save_prompt).pack(side="left", padx=4)
         ttk.Button(row, text="Wyczyść", command=lambda: self.set_prompt("")).pack(side="left")
-        row2 = ttk.Frame(f2)
-        row2.pack(fill="x", pady=(4, 0))
-        self.btn_tr = ttk.Button(row2, text="Przetłumacz na angielski", command=self.do_translate)
-        self.btn_tr.pack(side="right")
-        self.btn_pl = ttk.Button(row2, text="Pokaż polskie tłumaczenie", command=self.show_polish)
-        self.btn_pl.pack(side="right", padx=(0, 4))
+        self.btn_pl = ttk.Button(row, text="Pokaż polskie tłumaczenie", command=self.show_polish)
+        self.btn_pl.pack(side="left", padx=(4, 0))
 
         # 3. polecenie po polsku
         f3 = ttk.LabelFrame(left, text=" 3. Polecenie po polsku (pomysł albo zmiana promptu) ", padding=6)
@@ -498,6 +784,7 @@ class App(BaseTk):
         self.btn_idea.pack(side="left")
         self.btn_merge = ttk.Button(row, text="Zastosuj zmianę do promptu", command=self.do_merge)
         self.btn_merge.pack(side="left", padx=4)
+        ttk.Button(row, text="Historia zmian", command=self.open_history).pack(side="right")
         self.auto_gen = tk.BooleanVar(value=True)
         tk.Checkbutton(f3, text="Auto: po zastosowaniu zmiany od razu generuj nowy obraz (Enter = zatwierdź, Shift+Enter = nowa linia)",
                        variable=self.auto_gen, bg=BG, fg=FG, selectcolor="#2f5fb3", activebackground=BG,
@@ -652,7 +939,13 @@ class App(BaseTk):
         d.mkdir(exist_ok=True)
         p = filedialog.askopenfilename(initialdir=d, filetypes=[("Tekst", "*.txt"), ("Wszystkie", "*.*")])
         if p:
-            self.set_prompt(Path(p).read_text(encoding="utf-8").strip())
+            raw = Path(p).read_text(encoding="utf-8")
+            if raw.startswith("KOD: "):  # plik z prompty\KOD.txt: bez naglowka, z odzyskaniem kodu
+                d = H.parse_prompt_text(raw)
+                self.set_prompt(d["text"])
+                self.cur_code, self.cur_text = d["code"], d["text"]
+            else:
+                self.set_prompt(raw.strip())
 
     def save_prompt(self):
         d = DATA / "prompty"
@@ -711,6 +1004,8 @@ class App(BaseTk):
                 elif kind == "idle":
                     self.busy = False
                     self._reset_bar()
+                elif kind == "hist":
+                    self._hist_refresh()
                 elif kind == "svc":
                     self._apply_services(val)
         except queue.Empty:
@@ -770,9 +1065,7 @@ class App(BaseTk):
             self.ensure_services(lm=True)
             self.q.put(("stage", ("Model wizji opisuje zdjęcie (ok. 400 słów)", None)))
             desc = G.describe_image(path, detailed=True)
-            pdir = DATA / "prompty"
-            pdir.mkdir(exist_ok=True)
-            (pdir / (path.stem + ".txt")).write_text(desc, encoding="utf-8")
+            self._reg_prompt(desc, "opis zdjęcia", source=path, parent="")
             self.q.put(("prompt", desc))  # opis angielski od razu w polu 2
             return desc
 
@@ -792,10 +1085,11 @@ class App(BaseTk):
         self._use_llm()
         fam = self.model_var.get()
         self.bg("Model językowy pisze prompt…", lambda: (self.ensure_services(lm=True), G.expand_prompt(idea, fam))[1],
-                lambda d: self._prompt_changed(d, "Prompt gotowy."))
+                lambda d: self._prompt_changed(d, "Prompt gotowy.", "pomysł", idea))
 
     def do_merge(self):
         base, change = self.get_prompt(), self.get_pl()
+        self._sync_manual()
         if not change:
             messagebox.showinfo("Zmiana", "Wpisz po polsku, co zmienić (pole 3).")
             return
@@ -803,7 +1097,7 @@ class App(BaseTk):
             return self.do_idea()
         self._use_llm()
         self.bg("Model językowy stosuje zmianę…", lambda: (self.ensure_services(lm=True), G.merge_prompt(base, change))[1],
-                lambda d: self._prompt_changed(d, "Prompt zaktualizowany."))
+                lambda d: self._prompt_changed(d, "Prompt zaktualizowany.", "zmiana", change))
 
     def do_translate(self):
         text = self.get_prompt()
@@ -861,6 +1155,8 @@ class App(BaseTk):
             n = 1
         s = self.seed_var.get().strip()
         seed0 = int(s) if s.isdigit() else random.randint(0, 2**32 - 1)
+        self._sync_manual()
+        code0 = self.cur_code
 
         auto = self.auto_tr.get()
         self._use_llm()
@@ -868,9 +1164,11 @@ class App(BaseTk):
         def fn():
             self.ensure_services(comfy=True, lm=bool(auto and needs_translation(pos)))
             text = pos
+            code = code0
             if auto and needs_translation(pos):
                 self.q.put(("stage", ("Tłumaczę prompt na angielski…", None)))
                 text = G.translate_prompt(pos)
+                code = self._reg_prompt(text, "tłumaczenie", command=pos, parent=code0)
                 self.q.put(("prompt", text))
             base = G.CFG["comfyui"]["url"].rstrip("/")
             outdir = DATA / "output"
@@ -883,9 +1181,11 @@ class App(BaseTk):
                 for im in imgs:
                     qs = f"filename={im['filename']}&subfolder={im['subfolder']}&type={im['type']}"
                     data = G.http(f"{base}/view?{qs}")
-                    p = outdir / f"{time.strftime('%Y%m%d_%H%M%S')}_{model}_s{seed}.png"
+                    p = outdir / f"{code}_{model}_s{seed}.png"
                     p.write_bytes(data)
                     p.with_suffix(".txt").write_text(text, encoding="utf-8")
+                    H.append_image(DATA, code, p.name, model, seed)
+                    self._attach_image(code, str(p))
                     self.q.put(("result", str(p)))
             return f"Gotowe: {n} obr."
 

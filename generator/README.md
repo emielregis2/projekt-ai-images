@@ -1,4 +1,4 @@
-# AI Images – lokalny generator obrazów (okno + linia poleceń)
+# AI Images Generator – lokalny generator obrazów (okno + linia poleceń)
 
 Program do tworzenia fotorealistycznych obrazów **w całości lokalnie** na laptopie ASUS ProArt PX13
 (Ryzen AI Max+ 395, 128 GB RAM, Radeon 8060S, Windows 11). Łączy trzy elementy:
@@ -109,6 +109,15 @@ Okno ma dwie kolumny: po lewej cztery sekcje pracy, po prawej podgląd wyniku. N
 - **Zapisz jako…** (Ctrl+S) – kopia obrazu w dowolnym miejscu jako PNG, JPEG (jakość 95) lub WebP; oryginał zostaje w `output\`.
 - **Usuń ten obraz** – kasuje plik PNG i towarzyszący `.txt` (po potwierdzeniu; folder jest synchronizowany z Dropboxem).
 - **Folder output** otwiera katalog z wynikami.
+
+### Kody promptów i historia zmian
+
+- **Kod `RRRRMMDD-NNN`** (np. `20261122-007`, numer rośnie w ciągu dnia) dostaje każdy angielski prompt, który powstaje: z opisu zdjęcia, z pomysłu, ze zmiany (Enter w polu 3), z ręcznej edycji pola 2 (zapisywanej przy kolejnej akcji lub generowaniu) oraz z automatycznego tłumaczenia przy GENERUJ.
+- **Pliki:** `prompty\KOD.txt` (nagłówek z kodem, datą, rodzajem, zdjęciem źródłowym, kodem poprzedniej wersji i poleceniem po polsku, potem prompt, a po wygenerowaniu lista obrazów z modelem i seedem) oraz `output\KOD_model_sSEED.png` z towarzyszącym `.txt` (sam prompt). Dzięki wspólnemu kodowi zawsze wiesz, który obraz powstał z którego promptu. Plik z `prompty\` możesz wczytać przyciskiem „Wczytaj…” w polu 2 (nagłówek jest pomijany, a kod odzyskany, więc kolejne obrazy dostaną ten sam kod).
+- **Historia zmian** (przycisk w sekcji 3) to okno z listą kroków bieżącej sesji i osią czasu (suwak lub strzałki). Dla zaznaczonego kroku widać: co chciałeś (polecenie po polsku), co zostało wdrożone w prompcie angielskim (zielone dodane lub zmienione słowa względem poprzedniej wersji), co usunięto, miniatury obrazów (kliknięcie pokazuje obraz w oknie głównym) i przycisk „Przywróć ten prompt do pola 2”. Historia dotyczy tylko bieżącej sesji (po zamknięciu programu znika), ale pliki w `prompty\` i `output\` zostają.
+- **Wczytanie obrazu z gotowym promptem** (przeciągnięcie, „Wczytaj zdjęcie…” albo wklejenie obrazu z `output\`): program znajduje prompt obok obrazu (`.txt`) lub w `prompty\KOD.txt` (kod z nazwy pliku), wstawia go do pola 2, pokazuje ten sam obraz w oknie wynikowym i **nie generuje** nowego obrazu. Wczytany prompt jest w historii wpisem „wczytany z obrazu (baza)”, więc kolejne zmiany pokazują różnicę względem oryginału. Obraz bez znalezionego promptu jest opisywany jak zwykle.
+- Przycisk „Przetłumacz na angielski” usunięto: polski tekst w polu 2 jest tłumaczony automatycznie przy GENERUJ.
+- Opis zdjęcia zaczyna się teraz zawsze od oceny głównych postaci: płeć, szacowany wiek, budowa ciała, ubrany/częściowo ubrany/nagi z konkretami. Ocena wieku jest też bramką: jeśli model uzna, że ktoś jest niepełnoletni albo nie da się tego pewnie stwierdzić, opis jest przerywany (REFUSED) i nic się nie generuje.
 
 ### Pasek stanu
 Zielone kropki **ComfyUI** i **LM Studio** (odświeżane co 10 s) oraz przyciski **Start** uruchamiające oba serwery.
