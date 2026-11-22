@@ -189,14 +189,85 @@ class App(BaseTk):
         self.update_idletasks()
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         w = min(max(1300, self.winfo_reqwidth()), sw - 80)
-        h = min(self.winfo_reqheight() + 4, sh - 120)
+        h = min(max(self.winfo_reqheight() + 4, sh - 110), sh - 60)
         self.state("normal")
         self.minsize(min(w, 1100), min(h, 700))
         self.geometry(f"{w}x{h}+{max((sw - w) // 2, 0)}+{max((sh - h) // 3, 0)}")
         self.report_callback_exception = self._on_exc
+        self.bind("<Control-e>", lambda e: self.open_big_editor())
         self.after(100, self._poll)
         self.after(300, self.check_services)
         self.after(500, self._tick)
+
+    # ---------- duzy edytor promptu ----------
+    def open_big_editor(self):
+        old = getattr(self, "_big", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.lift()
+                    old.focus_force()
+                    return
+            except Exception:
+                pass
+        top = tk.Toplevel(self)
+        self._big = top
+        top.title("Edytor promptu")
+        top.configure(bg=BG)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = int(sw * 0.8), int(sh * 0.82)
+        top.geometry(f"{w}x{h}+{(sw - w) // 2}+{max((sh - h) // 3, 0)}")
+        top.minsize(700, 400)
+        top.transient(self)
+
+        bar = ttk.Frame(top, padding=8)
+        bar.pack(side="bottom", fill="x")
+        body = ttk.Frame(top, padding=(8, 8, 8, 0))
+        body.pack(side="top", fill="both", expand=True)
+        sb = ttk.Scrollbar(body, orient="vertical")
+        sb.pack(side="right", fill="y")
+        txt = tk.Text(body, wrap="word", font=("Segoe UI", 12), undo=True, yscrollcommand=sb.set,
+                      bg=ENTRY, fg=FG, insertbackground=FG, selectbackground=ACCENT, relief="flat",
+                      highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, padx=10, pady=8,
+                      spacing2=2)
+        sb.config(command=txt.yview)
+        txt.pack(side="left", fill="both", expand=True)
+        txt.insert("1.0", self.get_prompt())
+        txt.edit_reset()
+
+        cnt = tk.StringVar()
+
+        def update_count(_e=None):
+            t = txt.get("1.0", "end").strip()
+            cnt.set(f"{len(t.split())} słów, {len(t)} znaków")
+
+        def apply(close):
+            self.set_prompt(txt.get("1.0", "end").strip())
+            if close:
+                top.destroy()
+
+        def discard():
+            top.destroy()
+
+        update_count()
+        txt.bind("<KeyRelease>", update_count)
+        txt.bind("<<Paste>>", lambda e: top.after(50, update_count))
+        txt.bind("<Control-Return>", lambda e: (apply(True), "break")[1])
+        txt.bind("<Control-s>", lambda e: (apply(False), "break")[1])
+
+        ttk.Label(bar, textvariable=cnt, foreground=DIM).pack(side="left")
+        ttk.Button(bar, text="Odrzuć zmiany", command=discard).pack(side="right")
+        ttk.Button(bar, text="Zastosuj", command=lambda: apply(False)).pack(side="right", padx=6)
+        ttk.Button(bar, text="Zastosuj i zamknij (Ctrl+Enter)", style="Accent.TButton",
+                   command=lambda: apply(True)).pack(side="right")
+        top.protocol("WM_DELETE_WINDOW", lambda: apply(True))
+        try:
+            top.update()
+            hwnd = ctypes.windll.user32.GetParent(top.winfo_id())
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
+        except Exception:
+            pass
+        txt.focus_set()
 
     # ---------- tryb ciemny ----------
     def _dark(self):
@@ -285,11 +356,18 @@ class App(BaseTk):
 
         # 2. prompt
         f2 = ttk.LabelFrame(left, text=" 2. Prompt (angielski) - edytuj swobodnie ", padding=6)
-        f2.pack(fill="x", pady=(8, 0))
-        self.prompt = tk.Text(f2, height=8, width=64, wrap="word", font=("Segoe UI", 10), undo=True)
-        self.prompt.pack(fill="x")
+        f2.pack(fill="both", expand=True, pady=(8, 0))
+        pf = ttk.Frame(f2)
+        pf.pack(fill="both", expand=True)
+        psb = ttk.Scrollbar(pf, orient="vertical")
+        psb.pack(side="right", fill="y")
+        self.prompt = tk.Text(pf, height=8, width=64, wrap="word", font=("Segoe UI", 10), undo=True,
+                              yscrollcommand=psb.set)
+        psb.config(command=self.prompt.yview)
+        self.prompt.pack(side="left", fill="both", expand=True)
         row = ttk.Frame(f2)
         row.pack(fill="x", pady=(4, 0))
+        ttk.Button(row, text="Powiększ edytor (Ctrl+E)", command=self.open_big_editor).pack(side="left", padx=(0, 4))
         ttk.Button(row, text="Wczytaj…", command=self.load_prompt).pack(side="left")
         ttk.Button(row, text="Zapisz…", command=self.save_prompt).pack(side="left", padx=4)
         ttk.Button(row, text="Wyczyść", command=lambda: self.set_prompt("")).pack(side="left")
