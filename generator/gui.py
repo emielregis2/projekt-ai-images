@@ -199,6 +199,18 @@ class App(BaseTk):
         self.after(300, self.check_services)
         self.after(500, self._tick)
 
+    # ---------- automatyka: nowe zdjecie + puste pola -> opisz i generuj ----------
+    def _maybe_auto(self):
+        if not self.auto_run.get() or not self.input_path:
+            return
+        if self.get_prompt().strip() or self.get_pl().strip():
+            self.status("Zdjęcie wczytane (pola promptu nie są puste - automatyka pominięta).")
+            return
+        if self.busy:
+            self.status("Zdjęcie wczytane, ale trwa inna operacja - automatyka pominięta. Kliknij 'Opisz zdjęcie'.")
+            return
+        self.do_describe(auto_generate=True)
+
     # ---------- polskie tlumaczenie promptu (na zadanie) ----------
     def show_polish(self):
         text = self.get_prompt()
@@ -425,6 +437,10 @@ class App(BaseTk):
         ttk.Button(row, text="Wyczyść", command=self.clear_input).pack(side="left")
         self.btn_describe = ttk.Button(row, text="Opisz zdjęcie → prompt", command=self.do_describe)
         self.btn_describe.pack(side="right")
+        self.auto_run = tk.BooleanVar(value=True)
+        tk.Checkbutton(f1, text="Auto: opisz i generuj po wczytaniu zdjęcia (gdy oba pola promptu są puste)",
+                       variable=self.auto_run, bg=BG, fg=FG, selectcolor="#2f5fb3", activebackground=BG,
+                       activeforeground=FG, highlightthickness=0, bd=0, font=("Segoe UI", 9)).pack(anchor="w", pady=(6, 0))
 
         # 2. prompt
         f2 = ttk.LabelFrame(left, text=" 2. Prompt (angielski) - edytuj swobodnie ", padding=6)
@@ -572,10 +588,12 @@ class App(BaseTk):
         self._refs[label] = photo
 
     # ---------- zdjecie wejsciowe ----------
-    def set_input(self, path):
+    def set_input(self, path, auto=True):
         self.input_path = Path(path)
         self._show(self.in_label, self.input_path, 510, 220)
         self.status(f"Zdjęcie: {self.input_path.name}")
+        if auto:
+            self.after(150, self._maybe_auto)
 
     def clear_input(self):
         self.input_path = None
@@ -719,7 +737,7 @@ class App(BaseTk):
         self.after(500, self._tick)
 
     # ---------- akcje LLM ----------
-    def do_describe(self):
+    def do_describe(self, auto_generate=False):
         if not self.input_path:
             messagebox.showinfo("Zdjęcie", "Najpierw dodaj zdjęcie (przeciągnij, wybierz lub wklej).")
             return
@@ -737,7 +755,13 @@ class App(BaseTk):
             self.q.put(("prompt", desc))  # opis angielski od razu w polu 2
             return desc
 
-        self.bg("Model wizji opisuje zdjęcie…", fn, lambda d: self.status("Opis bazowy gotowy w polu 2 - edytuj go lub generuj. Polskie tłumaczenie: przycisk 'Pokaż polskie tłumaczenie'."))
+        def done(d):
+            self.status("Opis bazowy gotowy w polu 2 - edytuj go lub generuj. Polskie tłumaczenie: przycisk 'Pokaż polskie tłumaczenie'.")
+            if auto_generate:
+                self.status("Opis gotowy - automatycznie generuję obraz...")
+                self.after(300, self.do_generate)
+
+        self.bg("Model wizji opisuje zdjęcie", fn, done)
 
     def do_idea(self):
         idea = self.get_pl()
@@ -896,7 +920,7 @@ class App(BaseTk):
 
     def use_result_as_input(self):
         if self.results:
-            self.set_input(self.results[self.res_idx])
+            self.set_input(self.results[self.res_idx], auto=False)
 
     def result_to_prompt(self):
         if not self.results:
