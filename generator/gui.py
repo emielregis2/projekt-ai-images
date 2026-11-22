@@ -63,6 +63,10 @@ try:
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
 except Exception:
     pass
+try:  # wlasny identyfikator aplikacji: pasek zadan pokazuje ikone programu, a nie ikone Pythona
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AIImagesGenerator.Local.1")
+except Exception:
+    pass
 
 BG, PANEL, ENTRY, FG, BORDER = "#1e1f22", "#2b2d31", "#383a40", "#e6e6e6", "#43464d"
 ACCENT, ACCENT_HI, DIM, VIEW = "#4f8cff", "#6aa0ff", "#9aa0a6", "#141517"
@@ -199,11 +203,16 @@ class App(BaseTk):
         super().__init__()
         self._dark()
         self.title("AI Images Generator")
-        self._blank_icon = tk.PhotoImage(width=16, height=16)  # przezroczysta ikona zamiast domyslnego piorka
+        self._blank_icon = tk.PhotoImage(width=16, height=16)  # zapas: przezroczysta ikona zamiast domyslnego piorka
         try:
-            self.iconphoto(True, self._blank_icon)
+            self.iconbitmap(default=str(HERE / "icon.ico"))  # ikona okna, paska zadan i wszystkich okienek dodatkowych
+            self._app_icon = tk.PhotoImage(file=str(HERE / "icon.png"))
+            self.iconphoto(True, self._app_icon)
         except Exception:
-            pass
+            try:
+                self.iconphoto(True, self._blank_icon)
+            except Exception:
+                pass
         self._booting = False
         self._pipe = None   # (etap, razem) przy automatyce wieloetapowej: opis/zmiana -> generowanie
         self._svc_lock = threading.Lock()

@@ -145,11 +145,36 @@ def merge_prompt(base_desc, change):
     model = os.environ.get("LLM_MODEL") or lm.get("model") or ""
     if not model:
         model = [m["id"] for m in http(lm["url"].rstrip("/") + "/models")["data"] if "embed" not in m["id"].lower()][0]
-    system = CFG["system_prompts"]["merge"]
-    return _chat([{"role": "system", "content": system},
-                  {"role": "user", "content": "BASE DESCRIPTION (lower priority):\n" + base_desc
-                   + "\n\nUSER'S CHANGES (HIGHEST PRIORITY - they override the base; may be in Polish):\n" + change}],
-                  model, max_tokens=4000, temperature=0.3)
+    sp = CFG["system_prompts"]
+    base_user = ("BASE DESCRIPTION (lower priority):\n" + base_desc
+                 + "\n\nUSER'S CHANGES (FINAL ORDER, HIGHEST PRIORITY - they override the base; may be in Polish):\n" + change)
+    # 1) plan: co dokladnie w calym opisie trzeba zmienic, zeby zmiana byla spojna i dominujaca
+    plan = _chat([{"role": "system", "content": sp["merge_plan"]}, {"role": "user", "content": base_user}],
+                 model, max_tokens=1500, temperature=0.2)
+
+    def rewrite(extra=""):
+        return _chat([{"role": "system", "content": sp["merge"]},
+                      {"role": "user", "content": base_user + "\n\nEDIT PLAN:\n" + plan + extra}],
+                     model, max_tokens=4000, temperature=0.3)
+
+    # 2) przepisanie calego opisu wedlug planu
+    out = rewrite()
+    # 3) kontrola: czy zmiana dominuje, brak sprzecznosci, nic waznego nie zgubione; jedna poprawka w razie potrzeby
+    for _ in range(1):
+        short = len(out.split()) < 0.9 * len(base_desc.split())
+        verdict = _chat([{"role": "system", "content": sp["merge_check"]},
+                         {"role": "user", "content": "USER'S CHANGES:\n" + change + "\n\nBASE:\n" + base_desc
+                          + "\n\nREVISED:\n" + out}], model, max_tokens=600, temperature=0.0)
+        if verdict.strip().upper().startswith("OK") and not short:
+            break
+        problems = verdict.strip() if not verdict.strip().upper().startswith("OK") else ""
+        if short:
+            problems += ("\nThe revision is much shorter than the base: restore every base detail the change does not affect and replace the removed details "
+                         "with equally concrete details of the new scene (environment, textures, light, atmosphere) until it matches the base length; "
+                         "never bring back anything that contradicts the change.")
+        out = rewrite("\n\nREVIEW OF YOUR PREVIOUS ATTEMPT (fix all of this):\n" + problems
+                      + "\n\nPREVIOUS ATTEMPT:\n" + out)
+    return out
 
 def translate_prompt(text):
     lm = CFG["lmstudio"]
