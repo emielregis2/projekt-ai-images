@@ -74,7 +74,7 @@ Okno ma dwie kolumny: po lewej cztery sekcje pracy, po prawej podgląd wyniku. N
 - **Wczytaj… / Zapisz…** – prompt z/do pliku `.txt` (domyślnie `prompty\`). **Wyczyść** opróżnia pole.
 - **Przetłumacz na angielski** – wierne tłumaczenie tekstu z pola (bez rozbudowy, bez łagodzenia i bez cenzury).
   Dzięki temu prompt można pisać po polsku.
-- **Pole promptu rośnie razem z oknem** – okno startuje na pełną wysokość ekranu, a cała nadwyżka miejsca idzie na pole promptu (z paskiem przewijania). Można je jeszcze powiększyć, rozciągając okno.
+- **Pola promptu rosną razem z oknem** – okno startuje na pełną wysokość ekranu, a cała nadwyżka miejsca jest dzielona po równo między pole 2 (prompt angielski) i pole 3 (polecenie po polsku), więc oba mają zawsze tę samą wysokość i pasek przewijania. Można je jeszcze powiększyć, rozciągając okno.
 - **Powiększ edytor (Ctrl+E)** – otwiera duże okno (ok. 80% ekranu, czcionka 12 pt, licznik słów i znaków) do precyzyjnego, długiego opisu zdjęcia bazowego. „Zastosuj i zamknij” (Ctrl+Enter) lub zamknięcie okna zapisuje tekst do pola promptu, „Zastosuj” (Ctrl+S) zapisuje bez zamykania, „Odrzuć zmiany” porzuca edycję.
 
 ### 3. Polecenie po polsku

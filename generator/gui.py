@@ -361,7 +361,7 @@ class App(BaseTk):
         pf.pack(fill="both", expand=True)
         psb = ttk.Scrollbar(pf, orient="vertical")
         psb.pack(side="right", fill="y")
-        self.prompt = tk.Text(pf, height=8, width=64, wrap="word", font=("Segoe UI", 10), undo=True,
+        self.prompt = tk.Text(pf, height=6, width=64, wrap="word", font=("Segoe UI", 10), undo=True,
                               yscrollcommand=psb.set)
         psb.config(command=self.prompt.yview)
         self.prompt.pack(side="left", fill="both", expand=True)
@@ -376,9 +376,15 @@ class App(BaseTk):
 
         # 3. polecenie po polsku
         f3 = ttk.LabelFrame(left, text=" 3. Polecenie po polsku (pomysł albo zmiana promptu) ", padding=6)
-        f3.pack(fill="x", pady=(8, 0))
-        self.pl = tk.Text(f3, height=3, width=64, wrap="word", font=("Segoe UI", 10), undo=True)
-        self.pl.pack(fill="x")
+        f3.pack(fill="both", expand=True, pady=(8, 0))
+        pf3 = ttk.Frame(f3)
+        pf3.pack(fill="both", expand=True)
+        psb3 = ttk.Scrollbar(pf3, orient="vertical")
+        psb3.pack(side="right", fill="y")
+        self.pl = tk.Text(pf3, height=6, width=64, wrap="word", font=("Segoe UI", 10), undo=True,
+                          yscrollcommand=psb3.set)
+        psb3.config(command=self.pl.yview)
+        self.pl.pack(side="left", fill="both", expand=True)
         row = ttk.Frame(f3)
         row.pack(fill="x", pady=(4, 0))
         self.btn_idea = ttk.Button(row, text="Pomysł → nowy prompt", command=self.do_idea)
