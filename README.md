@@ -11,10 +11,10 @@ Spina to `generate.py` (skrót: `gen.bat`). Wszystko działa lokalnie.
 
 ## Stan sprawdzenia
 - Zweryfikowane: pelny tor (polski opis -> Qwen 27B -> Z-Image Turbo), ok. 35-50 s / obraz.
-- Domyslny model jezykowy: **qwen3.8-27b-unleashed** (config.json). Prompt powstaje w ok. 9 s, bo 'myslenie' modelu jest wylaczone (reasoning_effort = none).
+- Domyslny model jezykowy: **huihui-qwen3.6-35b-a3b-abliterated-i1** (config.json) - Huihui Qwen3.6 35B-A3B abliterated (MoE, Q4_K_M, 19,7 GB), ok. 46-49 tok/s; prompt powstaje w kilka sekund. Poprzedni domyslny (qwen3.8-27b-unleashed, ok. 13 tok/s) i gemma-4-31b zostaja jako zapasowe. 'Myslenie' modeli jest wylaczone (reasoning_effort = none).
 - Maly Qwen 9B zostal usuniety (mylil polskie slowa, np. slon -> czlowiek).
 - Modele obrazow w oknie: **zimage** (domyslny, ok. 35-50 s), **sdxl** (RealVisXL V5.0, ok. 51 s po rozgrzaniu) i **chroma** (Chroma1-HD, 435-568 s - bardzo wolna, tylko gdy zalezy na mniejszej cenzurze).
-- Pomiar z 2026-11-22: gemma-4-31b-it-uncensored generuje tylko ok. 6-7 tokenow/s (model gesty 31B; limit przepustowosci pamieci), wiec prompt ok. 500 tokenow to ok. 75 s. Przyspieszy go dopiero model MoE.
+- Pomiar z 2026-11-22: gemma-4-31b-it-uncensored generuje tylko ok. 6-7 tokenow/s (model gesty 31B; limit przepustowosci pamieci), wiec prompt ok. 500 tokenow to ok. 75 s. Dlatego domyslnym modelem jest teraz MoE (zmierzone ok. 7x szybciej).
 
 ## Krok 1 – uruchom ComfyUI (silnik obrazów)
 1. Dwuklik `start_comfyui.bat`. Otworzy się czarne okno – ZOSTAW je otwarte.
@@ -52,8 +52,9 @@ Rozmiar obrazu i domyślny model zmienisz w `config.json` (width/height, "model"
 - **chroma** - Chroma1-HD: mniej cenzury, ale 435-568 s / obraz (26 krokow) - tylko do wyjatkowych zastosowan.
 
 ## Ktory model jezykowy (LLM) kiedy
-- **qwen3.8-27b-unleashed** - domyslny: dobrze rozumie polski, ok. 9 s na prompt (13 tok/s).
-- **gemma-4-31b-it-uncensored** - alternatywa, wyraznie wolniejsza (zmierzone 6-7 tok/s, prompt ok. 500 tokenow = ok. 75 s); uzyj, gdy Qwen odmowi lub da slaby prompt. Szybszy bylby model MoE (aktywuje ok. 3 mld parametrow na token), np. rodzina Qwen3 30B-A3B - jeszcze nie wdrozony.
+- **huihui-qwen3.6-35b-a3b-abliterated-i1** - domyslny (MoE: tylko ok. 3 mld parametrow aktywnych na token): 46-49 tok/s, prompt 500 tokenow w ok. 10 s, dobry polski. Sprawdzone: zmiany promptu z priorytetem polecenia (pojedyncze i kolejne), tlumaczenie dlugiego promptu na polski, rozbudowa pomyslu. Przy kilku zmianach z rzedu moze zgubic wczesniejszy dodany szczegol (np. deszcz) - wtedy przelacz na Qwen 27B. Zrodlo: https://hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-i1-GGUF
+- **qwen3.8-27b-unleashed** - zapasowy (gesty 27B): dobrze rozumie polski, ok. 9 s na prompt (13 tok/s).
+- **gemma-4-31b-it-uncensored** - alternatywa, wyraznie wolniejsza (zmierzone 6-7 tok/s, prompt ok. 500 tokenow = ok. 75 s); uzyj, gdy Qwen odmowi lub da slaby prompt.
 - Wersja 9B jest usunieta - gubila tresc opisu.
 - Zmiana domyslnego: `config.json` -> `lmstudio.model`.
 

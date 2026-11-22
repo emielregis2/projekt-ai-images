@@ -48,7 +48,7 @@ Poza Dropboxem: C:\work\ComfyUI (silnik + modele obrazów), C:\work\comfyui-venv
    `text_encoders\qwen_3_4b.safetensors`, `vae\ae.safetensors`.
    Opcjonalnie: `diffusion_models\Chroma1-HD.safetensors` + `text_encoders\t5xxl_fp8_e4m3fn_scaled.safetensors` (model `chroma`) oraz `checkpoints\RealVisXL_V5.0_fp16.safetensors` (model `sdxl`).
 3. **LM Studio 0.4.28** (serwer API :1234, narzędzie `lms`). Modele:
-   `qwen3.8-27b-unleashed` (domyślny LLM), `gemma-4-31b-it-uncensored` (alternatywa),
+   `huihui-qwen3.6-35b-a3b-abliterated-i1` (domyslny LLM, MoE 35B-A3B Q4_K_M, 19,7 GB, zrodlo: https://hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-i1-GGUF), `qwen3.8-27b-unleashed` i `gemma-4-31b-it-uncensored` (zapasowe),
    `qwen3-vl-8b-instruct-abliterated-v2.0` (wizja; plik `mmproj` obok modelu).
    Uwaga: **Bionic** to osobna aplikacja zespołu LM Studio – do tego projektu nie jest używana.
 
@@ -167,7 +167,7 @@ Zmienne środowiskowe: `LLM_MODEL` (tymczasowo inny model językowy, np. `$env:L
 | `model` | domyślny model obrazów (`zimage`) |
 | `comfyui.url` | adres ComfyUI (`http://127.0.0.1:8188`) |
 | `lmstudio.url` | adres serwera LM Studio (`http://127.0.0.1:1234/v1`) |
-| `lmstudio.model` | domyślny model językowy (`qwen3.8-27b-unleashed`; puste = pierwszy z listy) |
+| `lmstudio.model` | domyslny model jezykowy (`huihui-qwen3.6-35b-a3b-abliterated-i1`; puste = pierwszy z listy) |
 | `lmstudio.vision_model` | model wizji (puste = pierwszy model typu `vlm`) |
 | `lmstudio.temperature` | temperatura LLM (0.7) |
 | `lmstudio.reasoning_effort` | `"none"` wyłącza „myślenie” modeli (prompt w ~9 s zamiast ~3 min) |
@@ -179,7 +179,7 @@ Zmienne środowiskowe: `LLM_MODEL` (tymczasowo inny model językowy, np. `$env:L
 
 ## Wydajność (zmierzona na tym laptopie)
 - Z-Image Turbo 1024×1024: 8 kroków po ok. 4,2 s ≈ **35–38 s** na obraz.
-- Prompt z LLM (z wylaczonym mysleniem): Qwen 27B ok. 9 s (13 tok/s); **Gemma 31B zmierzona 2026-11-22: tylko 6-7 tok/s** (150 tokenow = ok. 22 s, prompt 500 tokenow ok. 75 s) - model gesty, ogranicza go przepustowosc pamieci. Przyspieszenie: model MoE (aktywne ok. 3 mld parametrow, rzedu 40-50 tok/s) - jeszcze niewdrozony.
+- Prompt z LLM (z wylaczonym mysleniem): **Huihui Qwen3.6 35B-A3B (MoE, domyslny) 46-49 tok/s** - prompt 500 tokenow w ok. 10 s, zmiana promptu ok. 4,6 s, tlumaczenie dlugiego promptu na polski ok. 9 s, wczytanie modelu ok. 21 s. Dla porownania: Qwen 27B (gesty) ok. 13 tok/s, Gemma 31B (gesta) tylko 6-7 tok/s (500 tokenow = ok. 75 s) - gesty model czyta z pamieci wszystkie wagi przy kazdym tokenie, a MoE tylko ok. 3 mld.
 - Pierwsze użycie modelu dodaje czas wczytywania (model wizji ok. +10 s, Qwen 27B ok. +20 s).
 - Pełny tor w oknie (zdjęcie → opis → zmiana → obraz): ok. 90 s.
 - Modele obrazu (1024x1024): Z-Image Turbo 35-50 s; SDXL RealVisXL V5.0 (30 krokow) ok. 51 s po rozgrzaniu; Chroma1-HD (26 krokow) 435 s po rozgrzaniu, 568 s na zimno - bardzo wolna.
