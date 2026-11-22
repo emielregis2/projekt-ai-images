@@ -15,7 +15,11 @@
     "height": 1024
   },
   "sdxl": {
-    "checkpoint": "sd_xl_base_1.0.safetensors"
+    "checkpoint": "RealVisXL_V5.0_fp16.safetensors"
+  },
+  "chroma": {
+    "unet": "Chroma1-HD.safetensors",
+    "t5": "t5xxl_fp8_e4m3fn_scaled.safetensors"
   },
   "negative_prompt": "low quality, blurry, deformed, extra fingers, watermark, text, cartoon, illustration, oversaturated",
   "system_prompts": {

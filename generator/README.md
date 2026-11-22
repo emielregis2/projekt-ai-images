@@ -46,6 +46,7 @@ Poza Dropboxem: C:\work\ComfyUI (silnik + modele obrazów), C:\work\comfyui-venv
    **Nie instaluj `torch` z PyPI w tym środowisku** – nadpisze wersję AMD.
 2. **ComfyUI 0.46.0** w `C:\work\ComfyUI`; modele: `diffusion_models\z_image_turbo_bf16.safetensors`,
    `text_encoders\qwen_3_4b.safetensors`, `vae\ae.safetensors`.
+   Opcjonalnie: `diffusion_models\Chroma1-HD.safetensors` + `text_encoders\t5xxl_fp8_e4m3fn_scaled.safetensors` (model `chroma`) oraz `checkpoints\RealVisXL_V5.0_fp16.safetensors` (model `sdxl`).
 3. **LM Studio 0.4.28** (serwer API :1234, narzędzie `lms`). Modele:
    `qwen3.8-27b-unleashed` (domyślny LLM), `gemma-4-31b-it-uncensored` (alternatywa),
    `qwen3-vl-8b-instruct-abliterated-v2.0` (wizja; plik `mmproj` obok modelu).
@@ -119,6 +120,27 @@ Okno ma dwie kolumny: po lewej cztery sekcje pracy, po prawej podgląd wyniku. N
 - Przycisk „Przetłumacz na angielski” usunięto: polski tekst w polu 2 jest tłumaczony automatycznie przy GENERUJ.
 - Opis zdjęcia zaczyna się teraz zawsze od oceny głównych postaci: płeć, szacowany wiek, budowa ciała, ubrany/częściowo ubrany/nagi z konkretami. Ocena wieku jest też bramką: jeśli model uzna, że ktoś jest niepełnoletni albo nie da się tego pewnie stwierdzić, opis jest przerywany (REFUSED) i nic się nie generuje.
 
+### Ustawienia w sekcji 4 (zaawansowane)
+Wartosci domyslne ustawiaja sie same po zmianie modelu obrazu (`DEFAULTS` w `generate.py`): zimage - 8 krokow, CFG 1, sampler res_multistep, scheduler simple, shift 3; chroma - 26 krokow, CFG 3,5, euler, beta, shift 1; sdxl - 30 krokow, CFG 6,5, dpmpp_2m, karras.
+- **Rozmiar obrazu** - lista gotowych rozmiarow albo wlasny, wpisany jako `1536 x 1024`; ok. 1 mln pikseli = najszybciej. Zly format blokuje GENERUJ z komunikatem.
+- **Kroki, CFG, Shift, Sampler, Scheduler** - parametry probkowania (Shift dotyczy Z-Image i Chroma, nie SDXL).
+- **Powieksz** (brak / x1.25 / x1.5 / x2) - dodatkowy etap powiekszania wyniku.
+- **Zdjecie z sekcji 1 jako baza (img2img)** + suwak **Sila zmian** (0,1-1,0; domyslnie 0,60) - nizsza wartosc zachowuje wiecej z oryginalu.
+- **Negatyw** - negatywny prompt (nie dotyczy Z-Image).
+- **Model obrazu** to lista modeli dostepnych w ComfyUI; **Model jezykowy** to lista z LM Studio (zmiana dziala od nastepnej operacji, a LM Studio wczytuje model przy pierwszym uzyciu, co chwile trwa).
+- Pod przyciskiem **GENERUJ** pomaranczowy komunikat wyjasnia, dlaczego generowanie jest zablokowane (np. trwa inna operacja albo zly rozmiar). Nie da sie uruchomic dwoch operacji naraz.
+- Uwaga: img2img, powiekszanie, zmiane krokow/CFG/samplera i niestandardowe rozmiary sprawdzono dotychczas testami automatycznymi (poprawnosc budowy zadania), a nie pelnym generowaniem w ComfyUI.
+
+### Tryb dyskretny (praca w biurze lub przy innych osobach)
+Czerwony, kwadratowy przelacznik bez zadnego opisu w naglowku panelu wyniku. Po kliknieciu swieci na czerwono i:
+- wszystkie obrazy sa niewidoczne: panel wyniku, miniatura zdjecia wejsciowego i miniatury w historii zmian sa puste (jednolite tlo, bez napisow zdradzajacych tryb);
+- przycisk **Pokaz** (pojawia sie tylko wtedy, gdy jest co odslonic) pokazuje miniature zdjecia i wynik **tylko na czas przytrzymania**; po puszczeniu obrazy znikaja, znikaja tez po utracie fokusu przez okno (np. Alt+Tab);
+- pola 2 (prompt angielski) i 3 (polecenie po polsku) maja ciemnoszara czcionke zlewajaca sie z tlem - tekst jest slabo czytelny;
+- generowanie dziala jak zwykle, a pliki trafiaja do `output\`. Uwaga: przycisk "Folder output" otworzy ten katalog w Eksploratorze, gdzie obrazy beda widoczne.
+
+### Zakoncz prace (prawy dolny rog)
+Przycisk po prawej stronie paska stanu. Po potwierdzeniu (gdy trwa operacja, pytanie o jej przerwanie): 1) prosi ComfyUI o zwolnienie modeli i pamieci (`/free`) i zamyka jego proces razem z oknem konsoli (proces nasluchujacy na porcie 8188), 2) `lms unload --all` i `lms server stop` w LM Studio (sama aplikacja LM Studio zostaje otwarta), 3) zamyka okno programu.
+
 ### Pasek stanu
 Zielone kropki **ComfyUI** i **LM Studio** (odświeżane co 10 s) oraz przyciski **Start** uruchamiające oba serwery.
 - **Automatyczny start usług** – jeśli ComfyUI lub serwer LM Studio nie działają, program uruchamia je sam przy pierwszej operacji, która ich potrzebuje (opis zdjęcia, prompt, tłumaczenie, generowanie), i czeka na ich gotowość (LM Studio do 120 s, ComfyUI do 240 s; pasek stanu pokazuje „Uruchamiam…” / „Czekam na uruchomienie…”). ComfyUI startuje w zminimalizowanym oknie konsoli. Serwer LM Studio uruchamia `lms server start`, więc sama aplikacja LM Studio musi być zainstalowana; modele ładują się przy pierwszym użyciu. Przyciski Start przy kropkach nadal działają ręcznie.
@@ -150,15 +172,17 @@ Zmienne środowiskowe: `LLM_MODEL` (tymczasowo inny model językowy, np. `$env:L
 | `lmstudio.temperature` | temperatura LLM (0.7) |
 | `lmstudio.reasoning_effort` | `"none"` wyłącza „myślenie” modeli (prompt w ~9 s zamiast ~3 min) |
 | `generation.width/height` | rozmiar obrazu (1024×1024) |
-| `sdxl.checkpoint` | plik checkpointu dla `--model sdxl` |
+| `sdxl.checkpoint` | plik checkpointu dla `--model sdxl` (obecnie `RealVisXL_V5.0_fp16.safetensors`) |
+| `chroma.unet` / `chroma.t5` | pliki modelu Chroma (`Chroma1-HD.safetensors`, `t5xxl_fp8_e4m3fn_scaled.safetensors`) |
 | `negative_prompt` | negatywny prompt (nie dotyczy Z-Image) |
 | `system_prompts.*` | `default`, `zimage`, `chroma`, `vision`, `merge`, `translate` – instrukcje dla modeli |
 
 ## Wydajność (zmierzona na tym laptopie)
 - Z-Image Turbo 1024×1024: 8 kroków po ok. 4,2 s ≈ **35–38 s** na obraz.
-- Prompt z LLM (z wyłączonym myśleniem): Qwen 27B ≈ 9 s (13 tok/s), Gemma 31B ≈ 11 s (9 tok/s).
+- Prompt z LLM (z wylaczonym mysleniem): Qwen 27B ok. 9 s (13 tok/s); **Gemma 31B zmierzona 2026-11-22: tylko 6-7 tok/s** (150 tokenow = ok. 22 s, prompt 500 tokenow ok. 75 s) - model gesty, ogranicza go przepustowosc pamieci. Przyspieszenie: model MoE (aktywne ok. 3 mld parametrow, rzedu 40-50 tok/s) - jeszcze niewdrozony.
 - Pierwsze użycie modelu dodaje czas wczytywania (model wizji ok. +10 s, Qwen 27B ok. +20 s).
 - Pełny tor w oknie (zdjęcie → opis → zmiana → obraz): ok. 90 s.
+- Modele obrazu (1024x1024): Z-Image Turbo 35-50 s; SDXL RealVisXL V5.0 (30 krokow) ok. 51 s po rozgrzaniu; Chroma1-HD (26 krokow) 435 s po rozgrzaniu, 568 s na zimno - bardzo wolna.
 
 ## Rozwiązywanie problemów
 - **„Connection refused” :8188 / :1234** – uruchom ComfyUI / serwer LM Studio (przyciski Start).
@@ -170,7 +194,7 @@ Zmienne środowiskowe: `LLM_MODEL` (tymczasowo inny model językowy, np. `$env:L
 
 ## Znane ograniczenia
 - Opis zdjęcia odtwarza **podobną scenę**, nie ten sam kadr (do zachowania kompozycji potrzebne img2img/ControlNet – niedodane).
-- Brak obsługi LoRA. Chroma1-HD została usunięta (548 s na obraz).
+- Brak obslugi LoRA. Chroma1-HD jest dostepna, ale bardzo wolna (435-568 s na obraz).
 - Model wizji nie rozpoznaje osób z imienia i nie powinien być używany do odtwarzania wizerunków prawdziwych osób.
 
 ## Historia

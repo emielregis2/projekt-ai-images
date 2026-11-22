@@ -12,7 +12,9 @@ Spina to `generate.py` (skrót: `gen.bat`). Wszystko działa lokalnie.
 ## Stan sprawdzenia
 - Zweryfikowane: pelny tor (polski opis -> Qwen 27B -> Z-Image Turbo), ok. 35-50 s / obraz.
 - Domyslny model jezykowy: **qwen3.8-27b-unleashed** (config.json). Prompt powstaje w ok. 9 s, bo 'myslenie' modelu jest wylaczone (reasoning_effort = none).
-- Chroma i maly Qwen 9B zostaly usuniete (Chroma: za wolna; 9B: mylil polskie slowa, np. slon -> czlowiek).
+- Maly Qwen 9B zostal usuniety (mylil polskie slowa, np. slon -> czlowiek).
+- Modele obrazow w oknie: **zimage** (domyslny, ok. 35-50 s), **sdxl** (RealVisXL V5.0, ok. 51 s po rozgrzaniu) i **chroma** (Chroma1-HD, 435-568 s - bardzo wolna, tylko gdy zalezy na mniejszej cenzurze).
+- Pomiar z 2026-11-22: gemma-4-31b-it-uncensored generuje tylko ok. 6-7 tokenow/s (model gesty 31B; limit przepustowosci pamieci), wiec prompt ok. 500 tokenow to ok. 75 s. Przyspieszy go dopiero model MoE.
 
 ## Krok 1 – uruchom ComfyUI (silnik obrazów)
 1. Dwuklik `start_comfyui.bat`. Otworzy się czarne okno – ZOSTAW je otwarte.
@@ -39,18 +41,19 @@ Prompt zawsze możesz podejrzeć w pliku .txt obok obrazu.
 ## Krok 5 – opcje
 - `--n 4`            4 obrazy z rzędu (każdy z innym seedem)
 - `--seed 123`       powtarzalny wynik (ten sam seed + prompt = ten sam obraz)
-- `--model sdxl`     inny model obrazow (`zimage` domyslnie; `chroma` nie jest juz dostepny)
+- `--model sdxl`     inny model obrazow (`zimage` domyslnie, `sdxl`, `chroma`)
 - zmienna `LLM_MODEL`  tymczasowo inny model jezykowy, np. w PowerShell: `$env:LLM_MODEL="gemma-4-31b-it-uncensored"`
 - `--no-llm`         pomiń LM Studio, użyj własnego promptu po angielsku
 Rozmiar obrazu i domyślny model zmienisz w `config.json` (width/height, "model").
 
 ## Który model kiedy
 - **zimage** – codzienny wybór: fotorealizm, ~1 min. Nie używa negatywnych promptów.
-- **chroma** - usunieta (548 s / obraz).
+- **sdxl** - RealVisXL V5.0: fotorealizm, ok. 51 s, szybko reaguje na zmiany promptu; uzywa negatywnych promptow.
+- **chroma** - Chroma1-HD: mniej cenzury, ale 435-568 s / obraz (26 krokow) - tylko do wyjatkowych zastosowan.
 
 ## Ktory model jezykowy (LLM) kiedy
 - **qwen3.8-27b-unleashed** - domyslny: dobrze rozumie polski, ok. 9 s na prompt (13 tok/s).
-- **gemma-4-31b-it-uncensored** - alternatywa, nieco wolniejsza (ok. 11 s, 9 tok/s); uzyj, gdy Qwen odmowi lub da slaby prompt.
+- **gemma-4-31b-it-uncensored** - alternatywa, wyraznie wolniejsza (zmierzone 6-7 tok/s, prompt ok. 500 tokenow = ok. 75 s); uzyj, gdy Qwen odmowi lub da slaby prompt. Szybszy bylby model MoE (aktywuje ok. 3 mld parametrow na token), np. rodzina Qwen3 30B-A3B - jeszcze nie wdrozony.
 - Wersja 9B jest usunieta - gubila tresc opisu.
 - Zmiana domyslnego: `config.json` -> `lmstudio.model`.
 
@@ -91,3 +94,8 @@ Dwuklik `gui.bat`. Okno ma 4 pola: (1) zdjecie do opracowania promptu - przeciag
 - Kropki na dole: zielona = ComfyUI / LM Studio dziala; przyciski "Start" uruchamiaja je.
 - Zdjecia wejsciowe trzymaj w folderze `wejscie\` (np. obrazy z Groka). Tylko fikcyjne dorosle postacie, bez prawdziwych osob.
 - Podglad wyniku: kolko myszy = zoom (wzgledem kursora), przeciaganie lewym przyciskiem = przesuwanie, dwuklik lub 'Dopasuj do okna' = caly obraz w oknie, '100%' = piksel do piksela.
+- **Tryb dyskretny**: czerwony kwadracik w naglowku panelu wyniku ukrywa wszystkie obrazy (wynik, miniatura zdjecia, historia); przycisk "Pokaz" odslania je tylko na czas przytrzymania. Pola 2 i 3 maja wtedy ciemnoszara, slabo czytelna czcionke. Szczegoly: `generator\README.md`.
+- **Enter w polu 3** (polecenie po polsku) = "Zastosuj zmiane do promptu" (+ automatyczne generowanie, jesli zaznaczone). Nowe zdjecie przy pustych polach 2 i 3 samo uruchamia opis i generowanie.
+- **Ustawienia w sekcji 4**: rozmiar obrazu, kroki, CFG, shift, sampler, scheduler, powiekszanie (x1.25 / x1.5 / x2), img2img z sila zmian oraz negatyw - domyslne wartosci zalezne od modelu.
+- **Zakoncz prace** (prawy dolny rog): po potwierdzeniu zamyka ComfyUI, wyladowuje modele LM Studio, zatrzymuje jego serwer i zamyka okno.
+- Szczegolowy opis wszystkich funkcji: `generator\README.md`.

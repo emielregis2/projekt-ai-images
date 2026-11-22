@@ -160,57 +160,123 @@ def translate_prompt(text):
                   {"role": "user", "content": text}], model, temperature=0.2)
 
 
+DEFAULTS = {  # ustawienia domyslne per model (to samo co wartosci poczatkowe w oknie)
+    "zimage": {"steps": 8, "cfg": 1.0, "sampler": "res_multistep", "scheduler": "simple", "shift": 3.0},
+    "chroma": {"steps": 26, "cfg": 3.5, "sampler": "euler", "scheduler": "beta", "shift": 1.0},
+    "sdxl": {"steps": 30, "cfg": 6.5, "sampler": "dpmpp_2m", "scheduler": "karras", "shift": None},
+}
+
+
+def _opt(g, model, key):
+    v = g.get(key)
+    return DEFAULTS[model][key] if v is None else v
+
+
+def upload_image(path):
+    """Wgrywa plik do ComfyUI (/upload/image); zwraca nazwe dla wezla LoadImage."""
+    import uuid, mimetypes
+    p = Path(path)
+    boundary = "----aig" + uuid.uuid4().hex
+    mime = mimetypes.guess_type(p.name)[0] or "image/png"
+    name = f"aig_{int(time.time())}{p.suffix.lower() or '.png'}"
+    head = (f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{name}"\r\n'
+            f'Content-Type: {mime}\r\n\r\n').encode()
+    tail = (f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="overwrite"\r\n\r\ntrue\r\n'
+            f'--{boundary}--\r\n').encode()
+    req = urllib.request.Request(CFG["comfyui"]["url"].rstrip("/") + "/upload/image",
+                                 data=head + p.read_bytes() + tail,
+                                 headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.load(r)["name"]
+
+
+def _latent(g, vae_ref, empty_class):
+    """Wezly latentu: pusty (txt2img) albo zakodowane zdjecie wejsciowe (img2img). Zwraca (wezly, ref, denoise)."""
+    if g.get("init_image"):
+        nodes = {
+            "L1": {"class_type": "LoadImage", "inputs": {"image": g["init_image"]}},
+            "L2": {"class_type": "ImageScale", "inputs": {"image": ["L1", 0], "upscale_method": "lanczos",
+                   "width": g["width"], "height": g["height"], "crop": "center"}},
+            "L3": {"class_type": "VAEEncode", "inputs": {"pixels": ["L2", 0], "vae": vae_ref}},
+        }
+        return nodes, ["L3", 0], float(g.get("denoise", 0.6))
+    nodes = {"L1": {"class_type": empty_class,
+                    "inputs": {"width": g["width"], "height": g["height"], "batch_size": 1}}}
+    return nodes, ["L1", 0], 1.0
+
+
+def _finish(g, decode_ref, prefix):
+    """Opcjonalne powiekszenie (Lanczos) i zapis."""
+    nodes, ref = {}, decode_ref
+    f = float(g.get("upscale") or 1)
+    if f > 1.001:
+        nodes["U1"] = {"class_type": "ImageScaleBy",
+                       "inputs": {"image": decode_ref, "upscale_method": "lanczos", "scale_by": f}}
+        ref = ["U1", 0]
+    nodes["S1"] = {"class_type": "SaveImage", "inputs": {"images": ref, "filename_prefix": prefix}}
+    return nodes
+
+
 def wf_zimage(pos, neg, seed, g):
-    # negative = wyzerowany pozytywny (Turbo jest destylowany, cfg=1)
-    return {
+    # cfg=1 (Turbo jest destylowany): negatyw wyzerowany; przy cfg>1 uzywany jest prawdziwy negatyw
+    lat, lref, den = _latent(g, ["3", 0], "EmptySD3LatentImage")
+    cfg = float(_opt(g, "zimage", "cfg"))
+    wf = {
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "z_image_turbo_bf16.safetensors", "weight_dtype": "default"}},
         "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "lumina2", "device": "default"}},
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": "ae.safetensors"}},
-        "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": 3}},
+        "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": float(_opt(g, "zimage", "shift"))}},
         "5": {"class_type": "CLIPTextEncode", "inputs": {"text": pos, "clip": ["2", 0]}},
-        "6": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["5", 0]}},
-        "7": {"class_type": "EmptySD3LatentImage", "inputs": {"width": g["width"], "height": g["height"], "batch_size": 1}},
+        "6": ({"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["2", 0]}} if cfg > 1.0
+              else {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["5", 0]}}),
         "8": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0],
-              "latent_image": ["7", 0], "seed": seed, "steps": 8, "cfg": 1, "sampler_name": "res_multistep",
-              "scheduler": "simple", "denoise": 1}},
+              "latent_image": lref, "seed": seed, "steps": int(_opt(g, "zimage", "steps")), "cfg": cfg,
+              "sampler_name": _opt(g, "zimage", "sampler"), "scheduler": _opt(g, "zimage", "scheduler"),
+              "denoise": den}},
         "9": {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
-        "10": {"class_type": "SaveImage", "inputs": {"images": ["9", 0], "filename_prefix": "zimage"}},
     }
+    wf.update(lat)
+    wf.update(_finish(g, ["9", 0], "zimage"))
+    return wf
 
 
 def wf_chroma(pos, neg, seed, g):
-    return {
-        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "Chroma1-HD-fp8mixed.safetensors", "weight_dtype": "default"}},
-        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "t5xxl_fp8_e4m3fn_scaled.safetensors", "type": "chroma", "device": "default"}},
+    lat, lref, den = _latent(g, ["3", 0], "EmptySD3LatentImage")
+    wf = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": CFG.get("chroma", {}).get("unet", "Chroma1-HD.safetensors"), "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": CFG.get("chroma", {}).get("t5", "t5xxl_fp8_e4m3fn_scaled.safetensors"), "type": "chroma", "device": "default"}},
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": "ae.safetensors"}},
-        "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": 1}},
+        "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": float(_opt(g, "chroma", "shift"))}},
         "5": {"class_type": "T5TokenizerOptions", "inputs": {"clip": ["2", 0], "min_padding": 0, "min_length": 0}},
         "6": {"class_type": "CLIPTextEncode", "inputs": {"text": pos, "clip": ["5", 0]}},
         "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["5", 0]}},
-        "8": {"class_type": "EmptySD3LatentImage", "inputs": {"width": g["width"], "height": g["height"], "batch_size": 1}},
-        "9": {"class_type": "CFGGuider", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "cfg": 3.5}},
-        "10": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
-        "11": {"class_type": "BasicScheduler", "inputs": {"model": ["4", 0], "scheduler": "beta", "steps": 26, "denoise": 1}},
+        "9": {"class_type": "CFGGuider", "inputs": {"model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "cfg": float(_opt(g, "chroma", "cfg"))}},
+        "10": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": _opt(g, "chroma", "sampler")}},
+        "11": {"class_type": "BasicScheduler", "inputs": {"model": ["4", 0], "scheduler": _opt(g, "chroma", "scheduler"), "steps": int(_opt(g, "chroma", "steps")), "denoise": den}},
         "12": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
         "13": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["12", 0], "guider": ["9", 0], "sampler": ["10", 0],
-               "sigmas": ["11", 0], "latent_image": ["8", 0]}},
+               "sigmas": ["11", 0], "latent_image": lref}},
         "14": {"class_type": "VAEDecode", "inputs": {"samples": ["13", 0], "vae": ["3", 0]}},
-        "15": {"class_type": "SaveImage", "inputs": {"images": ["14", 0], "filename_prefix": "chroma"}},
     }
+    wf.update(lat)
+    wf.update(_finish(g, ["14", 0], "chroma"))
+    return wf
 
 
 def wf_sdxl(pos, neg, seed, g):
-    return {
+    lat, lref, den = _latent(g, ["1", 2], "EmptyLatentImage")
+    wf = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": CFG["sdxl"]["checkpoint"]}},
         "2": {"class_type": "CLIPTextEncode", "inputs": {"text": pos, "clip": ["1", 1]}},
         "3": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["1", 1]}},
-        "4": {"class_type": "EmptyLatentImage", "inputs": {"width": g["width"], "height": g["height"], "batch_size": 1}},
         "5": {"class_type": "KSampler", "inputs": {"model": ["1", 0], "positive": ["2", 0], "negative": ["3", 0],
-              "latent_image": ["4", 0], "seed": seed, "steps": 30, "cfg": 6.5, "sampler_name": "dpmpp_2m",
-              "scheduler": "karras", "denoise": 1}},
+              "latent_image": lref, "seed": seed, "steps": int(_opt(g, "sdxl", "steps")), "cfg": float(_opt(g, "sdxl", "cfg")),
+              "sampler_name": _opt(g, "sdxl", "sampler"), "scheduler": _opt(g, "sdxl", "scheduler"), "denoise": den}},
         "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
-        "7": {"class_type": "SaveImage", "inputs": {"images": ["6", 0], "filename_prefix": "sdxl"}},
     }
+    wf.update(lat)
+    wf.update(_finish(g, ["6", 0], "sdxl"))
+    return wf
 
 
 BUILDERS = {"zimage": wf_zimage, "chroma": wf_chroma, "sdxl": wf_sdxl}
