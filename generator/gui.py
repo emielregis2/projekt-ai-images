@@ -199,6 +199,78 @@ class App(BaseTk):
         self.after(300, self.check_services)
         self.after(500, self._tick)
 
+    # ---------- polskie tlumaczenie promptu (na zadanie) ----------
+    def show_polish(self):
+        text = self.get_prompt()
+        if not text:
+            messagebox.showinfo("Tłumaczenie", "Pole promptu jest puste.")
+            return
+        cache = getattr(self, "_pl_cache", None)
+        if cache and cache[0] == text:
+            self._popup_polish(cache[1])
+            return
+        self._use_llm()
+
+        def fn():
+            self.ensure_services(lm=True)
+            self.q.put(("stage", ("Tłumaczę prompt na polski", None)))
+            return G.translate_to_polish(text)
+
+        def done(pl):
+            self._pl_cache = (text, pl)
+            self.status("Gotowe - polskie tłumaczenie w osobnym oknie.")
+            self._popup_polish(pl)
+
+        self.bg("Tłumaczę prompt na polski", fn, done)
+
+    def _popup_polish(self, pl):
+        old = getattr(self, "_plwin", None)
+        try:
+            if old is not None and old.winfo_exists():
+                old.destroy()
+        except Exception:
+            pass
+        top = tk.Toplevel(self)
+        self._plwin = top
+        top.title("Polskie tłumaczenie promptu (tylko do czytania)")
+        top.configure(bg=BG)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = int(sw * 0.55), int(sh * 0.75)
+        top.geometry(f"{w}x{h}+{(sw - w) // 2}+{max((sh - h) // 3, 0)}")
+        top.minsize(500, 300)
+        bar = ttk.Frame(top, padding=8)
+        bar.pack(side="bottom", fill="x")
+        body = ttk.Frame(top, padding=(8, 8, 8, 0))
+        body.pack(side="top", fill="both", expand=True)
+        sb = ttk.Scrollbar(body, orient="vertical")
+        sb.pack(side="right", fill="y")
+        txt = tk.Text(body, wrap="word", font=("Segoe UI", 12), yscrollcommand=sb.set, bg=ENTRY, fg=FG,
+                      insertbackground=FG, selectbackground=ACCENT, relief="flat", highlightthickness=1,
+                      highlightbackground=BORDER, highlightcolor=ACCENT, padx=10, pady=8, spacing2=2)
+        sb.config(command=txt.yview)
+        txt.pack(side="left", fill="both", expand=True)
+        txt.insert("1.0", pl)
+        txt.config(state="disabled")
+
+        def copy():
+            self.clipboard_clear()
+            self.clipboard_append(pl)
+            self.status("Skopiowano polskie tłumaczenie do schowka.")
+
+        t = pl.strip()
+        ttk.Label(bar, text=f"{len(t.split())} słów - tłumaczenie wierne, wyłącznie do czytania (nie zmienia promptu)",
+                  foreground=DIM).pack(side="left")
+        ttk.Button(bar, text="Zamknij", command=top.destroy).pack(side="right")
+        ttk.Button(bar, text="Kopiuj", command=copy).pack(side="right", padx=6)
+        top.bind("<Escape>", lambda e: top.destroy())
+        try:
+            top.update()
+            hwnd = ctypes.windll.user32.GetParent(top.winfo_id())
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
+        except Exception:
+            pass
+        txt.focus_set()
+
     # ---------- duzy edytor promptu ----------
     def open_big_editor(self):
         old = getattr(self, "_big", None)
@@ -371,8 +443,12 @@ class App(BaseTk):
         ttk.Button(row, text="Wczytaj…", command=self.load_prompt).pack(side="left")
         ttk.Button(row, text="Zapisz…", command=self.save_prompt).pack(side="left", padx=4)
         ttk.Button(row, text="Wyczyść", command=lambda: self.set_prompt("")).pack(side="left")
-        self.btn_tr = ttk.Button(row, text="Przetłumacz na angielski", command=self.do_translate)
+        row2 = ttk.Frame(f2)
+        row2.pack(fill="x", pady=(4, 0))
+        self.btn_tr = ttk.Button(row2, text="Przetłumacz na angielski", command=self.do_translate)
         self.btn_tr.pack(side="right")
+        self.btn_pl = ttk.Button(row2, text="Pokaż polskie tłumaczenie", command=self.show_polish)
+        self.btn_pl.pack(side="right", padx=(0, 4))
 
         # 3. polecenie po polsku
         f3 = ttk.LabelFrame(left, text=" 3. Polecenie po polsku (pomysł albo zmiana promptu) ", padding=6)
@@ -659,13 +735,9 @@ class App(BaseTk):
             pdir.mkdir(exist_ok=True)
             (pdir / (path.stem + ".txt")).write_text(desc, encoding="utf-8")
             self.q.put(("prompt", desc))  # opis angielski od razu w polu 2
-            self.q.put(("stage", ("Tłumaczę opis na polski", None)))
-            pl = G.translate_to_polish(desc)
-            self.q.put(("pl", pl))  # opis polski w polu 3
-            (pdir / (path.stem + "_pl.txt")).write_text(pl, encoding="utf-8")
             return desc
 
-        self.bg("Model wizji opisuje zdjęcie…", fn, lambda d: self.status("Opis bazowy gotowy (EN w polu 2, PL w polu 3) - edytuj go lub generuj."))
+        self.bg("Model wizji opisuje zdjęcie…", fn, lambda d: self.status("Opis bazowy gotowy w polu 2 - edytuj go lub generuj. Polskie tłumaczenie: przycisk 'Pokaż polskie tłumaczenie'."))
 
     def do_idea(self):
         idea = self.get_pl()

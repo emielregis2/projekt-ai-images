@@ -147,7 +147,9 @@ def merge_prompt(base_desc, change):
         model = [m["id"] for m in http(lm["url"].rstrip("/") + "/models")["data"] if "embed" not in m["id"].lower()][0]
     system = CFG["system_prompts"]["merge"]
     return _chat([{"role": "system", "content": system},
-                  {"role": "user", "content": "BASE DESCRIPTION:\n" + base_desc + "\n\nREQUESTED CHANGES (may be in Polish):\n" + change}], model)
+                  {"role": "user", "content": "BASE DESCRIPTION (lower priority):\n" + base_desc
+                   + "\n\nUSER'S CHANGES (HIGHEST PRIORITY - they override the base; may be in Polish):\n" + change}],
+                  model, max_tokens=4000, temperature=0.3)
 
 def translate_prompt(text):
     lm = CFG["lmstudio"]
