@@ -106,6 +106,7 @@ Okno ma dwie kolumny: po lewej cztery sekcje pracy, po prawej podgląd wyniku. N
 
 ### Pasek stanu
 Zielone kropki **ComfyUI** i **LM Studio** (odświeżane co 10 s) oraz przyciski **Start** uruchamiające oba serwery.
+- **Automatyczny start usług** – jeśli ComfyUI lub serwer LM Studio nie działają, program uruchamia je sam przy pierwszej operacji, która ich potrzebuje (opis zdjęcia, prompt, tłumaczenie, generowanie), i czeka na ich gotowość (LM Studio do 120 s, ComfyUI do 240 s; pasek stanu pokazuje „Uruchamiam…” / „Czekam na uruchomienie…”). ComfyUI startuje w zminimalizowanym oknie konsoli. Serwer LM Studio uruchamia `lms server start`, więc sama aplikacja LM Studio musi być zainstalowana; modele ładują się przy pierwszym użyciu. Przyciski Start przy kropkach nadal działają ręcznie.
 
 ### Wygląd
 Ciemny motyw (własna paleta, ciemny pasek tytułu Windows, ostrość przy skalowaniu ekranu); okno nie jest większe niż ekran.

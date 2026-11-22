@@ -638,6 +638,7 @@ class App(BaseTk):
         path = self.input_path
 
         def fn():
+            self.ensure_services(lm=True)
             desc = G.describe_image(path)
             pdir = DATA / "prompty"
             pdir.mkdir(exist_ok=True)
@@ -653,7 +654,7 @@ class App(BaseTk):
             return
         self._use_llm()
         fam = self.model_var.get()
-        self.bg("Model językowy pisze prompt…", lambda: G.expand_prompt(idea, fam),
+        self.bg("Model językowy pisze prompt…", lambda: (self.ensure_services(lm=True), G.expand_prompt(idea, fam))[1],
                 lambda d: (self.set_prompt(d), self.status("Prompt gotowy.")))
 
     def do_merge(self):
@@ -664,7 +665,7 @@ class App(BaseTk):
         if not base:
             return self.do_idea()
         self._use_llm()
-        self.bg("Model językowy stosuje zmianę…", lambda: G.merge_prompt(base, change),
+        self.bg("Model językowy stosuje zmianę…", lambda: (self.ensure_services(lm=True), G.merge_prompt(base, change))[1],
                 lambda d: (self.set_prompt(d), self.status("Prompt zaktualizowany.")))
 
     def do_translate(self):
@@ -673,7 +674,7 @@ class App(BaseTk):
             messagebox.showinfo("Tłumaczenie", "Pole promptu jest puste - wpisz tekst po polsku.")
             return
         self._use_llm()
-        self.bg("Tłumaczę na angielski…", lambda: G.translate_prompt(text),
+        self.bg("Tłumaczę na angielski…", lambda: (self.ensure_services(lm=True), G.translate_prompt(text))[1],
                 lambda d: (self.set_prompt(d), self.status("Przetłumaczone - sprawdź i generuj.")))
 
     def _make_handler(self, i, n):
@@ -728,6 +729,7 @@ class App(BaseTk):
         self._use_llm()
 
         def fn():
+            self.ensure_services(comfy=True, lm=bool(auto and needs_translation(pos)))
             text = pos
             if auto and needs_translation(pos):
                 self.q.put(("stage", ("Tłumaczę prompt na angielski…", None)))
@@ -860,6 +862,44 @@ class App(BaseTk):
             self.llm_combo.config(values=r["llms"])
             if not self.llm_var.get():
                 self.llm_var.set(r["llms"][0])
+
+    def _svc_up(self, which):
+        try:
+            if which == "comfy":
+                G.http(G.CFG["comfyui"]["url"].rstrip("/") + "/system_stats", timeout=2)
+            else:
+                root = G.CFG["lmstudio"]["url"].rstrip("/")
+                root = root[:-3] if root.endswith("/v1") else root
+                G.http(root + "/api/v0/models", timeout=2)
+            return True
+        except Exception:
+            return False
+
+    def ensure_services(self, comfy=False, lm=False):
+        """Wolane z watku roboczego: uruchamia brakujace uslugi i czeka, az zaczna odpowiadac."""
+        todo = []
+        if lm and not self._svc_up("lm"):
+            todo.append(("lm", "serwer LM Studio", 120))
+            self.q.put(("stage", ("Uruchamiam serwer LM Studio", None)))
+            lms = Path.home() / ".lmstudio" / "bin" / "lms.exe"
+            subprocess.Popen([str(lms) if lms.exists() else "lms", "server", "start"], cwd=HERE,
+                             creationflags=subprocess.CREATE_NO_WINDOW)
+        if comfy and not self._svc_up("comfy"):
+            todo.append(("comfy", "ComfyUI", 240))
+            self.q.put(("stage", ("Uruchamiam ComfyUI", None)))
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 6  # zminimalizowane okno konsoli
+            subprocess.Popen(["cmd", "/c", "start_comfyui.bat"], cwd=HERE,
+                             creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=si)
+        t0 = time.time()
+        for which, name, limit in todo:
+            while not self._svc_up(which):
+                if time.time() - t0 > limit:
+                    hint = " Uruchom aplikację LM Studio i spróbuj ponownie." if which == "lm" else ""
+                    raise RuntimeError(f"{name} nie uruchomił się w ciągu {limit} s.{hint}")
+                self.q.put(("stage", (f"Czekam na uruchomienie: {name}", None)))
+                time.sleep(2)
 
     def start_comfy(self):
         subprocess.Popen(["cmd", "/c", "start_comfyui.bat"], cwd=HERE, creationflags=subprocess.CREATE_NEW_CONSOLE)
