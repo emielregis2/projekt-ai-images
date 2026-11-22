@@ -199,6 +199,21 @@ class App(BaseTk):
         self.after(300, self.check_services)
         self.after(500, self._tick)
 
+    # ---------- automatyka: polecenie PL (Enter) -> nowy prompt EN -> generowanie ----------
+    def _pl_enter(self, event=None):
+        if self.get_pl().strip():
+            self.do_merge()  # pole 2 puste -> do_merge sam przechodzi na "Pomysl -> nowy prompt"
+        return "break"
+
+    def _prompt_changed(self, text, msg):
+        self.set_prompt(text)
+        self.set_pl("")  # polecenie zostalo wdrozone w prompcie (Ctrl+Z w polu 3 je przywroci)
+        if self.auto_gen.get():
+            self.status(msg + " Generuję nowy obraz...")
+            self.after(300, self.do_generate)
+        else:
+            self.status(msg)
+
     # ---------- automatyka: nowe zdjecie + puste pola -> opisz i generuj ----------
     def _maybe_auto(self):
         if not self.auto_run.get() or not self.input_path:
@@ -483,6 +498,12 @@ class App(BaseTk):
         self.btn_idea.pack(side="left")
         self.btn_merge = ttk.Button(row, text="Zastosuj zmianę do promptu", command=self.do_merge)
         self.btn_merge.pack(side="left", padx=4)
+        self.auto_gen = tk.BooleanVar(value=True)
+        tk.Checkbutton(f3, text="Auto: po zastosowaniu zmiany od razu generuj nowy obraz (Enter = zatwierdź, Shift+Enter = nowa linia)",
+                       variable=self.auto_gen, bg=BG, fg=FG, selectcolor="#2f5fb3", activebackground=BG,
+                       activeforeground=FG, highlightthickness=0, bd=0, font=("Segoe UI", 9)).pack(anchor="w", pady=(6, 0))
+        self.pl.bind("<Return>", self._pl_enter)
+        self.pl.bind("<Shift-Return>", lambda e: None)
 
         # 4. generowanie
         f4 = ttk.LabelFrame(left, text=" 4. Generowanie ", padding=6)
@@ -771,7 +792,7 @@ class App(BaseTk):
         self._use_llm()
         fam = self.model_var.get()
         self.bg("Model językowy pisze prompt…", lambda: (self.ensure_services(lm=True), G.expand_prompt(idea, fam))[1],
-                lambda d: (self.set_prompt(d), self.status("Prompt gotowy.")))
+                lambda d: self._prompt_changed(d, "Prompt gotowy."))
 
     def do_merge(self):
         base, change = self.get_prompt(), self.get_pl()
@@ -782,7 +803,7 @@ class App(BaseTk):
             return self.do_idea()
         self._use_llm()
         self.bg("Model językowy stosuje zmianę…", lambda: (self.ensure_services(lm=True), G.merge_prompt(base, change))[1],
-                lambda d: (self.set_prompt(d), self.status("Prompt zaktualizowany.")))
+                lambda d: self._prompt_changed(d, "Prompt zaktualizowany."))
 
     def do_translate(self):
         text = self.get_prompt()
