@@ -79,23 +79,65 @@ def pick_vision_model():
     sys.exit("Brak modelu z wizja w LM Studio (type=vlm). Pobierz model VL razem z plikiem mmproj.")
 
 
-def describe_image(path):
+def _trim_sentence(t):
+    """Jesli odpowiedz zostala ucieta w pol zdania, odcina ostatni niepelny fragment."""
+    t = t.rstrip()
+    if t and t[-1] in '.!?"\u201d)':
+        return t
+    k = max(t.rfind(". "), t.rfind(".\n"), t.rfind("! "), t.rfind("? "))
+    return t[:k + 1].rstrip() if k > len(t) // 2 else t
+
+
+def _words(t):
+    return len(t.split())
+
+
+def describe_image(path, detailed=False, min_words=1000):
     import base64, mimetypes
     pth = Path(path)
     if not pth.exists():
         sys.exit(f"Nie ma pliku: {path}")
     mime = mimetypes.guess_type(pth.name)[0] or "image/jpeg"
     b64 = base64.b64encode(pth.read_bytes()).decode("ascii")
-    system = CFG["system_prompts"]["vision"]
-    text = _chat([
+    sp = CFG["system_prompts"]
+    system = sp["vision_detailed"] if detailed and "vision_detailed" in sp else sp["vision"]
+    ask = ("Describe this image in exhaustive detail." if detailed
+           else "Describe this image as a text-to-image prompt.")
+    messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": [
-            {"type": "text", "text": "Describe this image as a text-to-image prompt."},
-            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}],
-        pick_vision_model(), max_tokens=1500, temperature=0.4)
+            {"type": "text", "text": ask},
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}]
+    model = pick_vision_model()
+    max_tokens = 4000 if detailed else 1500
+    text = _chat(messages, model, max_tokens=max_tokens, temperature=0.4)
     if text.upper().startswith("REFUSED"):
         sys.exit("Opis przerwany: obraz nie spelnia zasad projektu (tylko fikcyjni doroslli).")
+    if detailed:
+        best = text
+        for _ in range(2):
+            if _words(best) >= min_words:
+                break
+            messages = messages + [
+                {"role": "assistant", "content": best},
+                {"role": "user", "content": (
+                    f"This description has only {_words(best)} words. Rewrite it as a much longer and more detailed "
+                    "description of at least 1200 words, adding precise observations of every visible element. "
+                    "Output only the description.")}]
+            more = _chat(messages, model, max_tokens=max_tokens, temperature=0.4)
+            if _words(more) > _words(best):
+                best = more
+        text = _trim_sentence(best)
     return text
+
+
+def translate_to_polish(text):
+    lm = CFG["lmstudio"]
+    model = os.environ.get("LLM_MODEL") or lm.get("model") or ""
+    if not model:
+        model = [m["id"] for m in http(lm["url"].rstrip("/") + "/models")["data"] if "embed" not in m["id"].lower()][0]
+    return _chat([{"role": "system", "content": CFG["system_prompts"]["translate_pl"]},
+                  {"role": "user", "content": text}], model, max_tokens=6000, temperature=0.2)
 
 
 def merge_prompt(base_desc, change):

@@ -477,6 +477,10 @@ class App(BaseTk):
         self.prompt.delete("1.0", "end")
         self.prompt.insert("1.0", text)
 
+    def set_pl(self, text):
+        self.pl.delete("1.0", "end")
+        self.pl.insert("1.0", text)
+
     def get_pl(self):
         return self.pl.get("1.0", "end").strip()
 
@@ -579,6 +583,8 @@ class App(BaseTk):
                     self._on_stage(val)
                 elif kind == "prompt":
                     self.set_prompt(val)
+                elif kind == "pl":
+                    self.set_pl(val)
                 elif kind == "result":
                     self.add_result(val)
                 elif kind == "ok":
@@ -643,15 +649,23 @@ class App(BaseTk):
             return
         path = self.input_path
 
+        self._use_llm()
+
         def fn():
             self.ensure_services(lm=True)
-            desc = G.describe_image(path)
+            self.q.put(("stage", ("Model wizji opisuje zdjęcie (min. 1000 słów)", None)))
+            desc = G.describe_image(path, detailed=True)
             pdir = DATA / "prompty"
             pdir.mkdir(exist_ok=True)
             (pdir / (path.stem + ".txt")).write_text(desc, encoding="utf-8")
+            self.q.put(("prompt", desc))  # opis angielski od razu w polu 2
+            self.q.put(("stage", ("Tłumaczę opis na polski", None)))
+            pl = G.translate_to_polish(desc)
+            self.q.put(("pl", pl))  # opis polski w polu 3
+            (pdir / (path.stem + "_pl.txt")).write_text(pl, encoding="utf-8")
             return desc
 
-        self.bg("Model wizji opisuje zdjęcie…", fn, lambda d: (self.set_prompt(d), self.status("Opis bazowy gotowy - edytuj go lub generuj.")))
+        self.bg("Model wizji opisuje zdjęcie…", fn, lambda d: self.status("Opis bazowy gotowy (EN w polu 2, PL w polu 3) - edytuj go lub generuj."))
 
     def do_idea(self):
         idea = self.get_pl()
