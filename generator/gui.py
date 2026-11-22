@@ -653,7 +653,7 @@ class App(BaseTk):
 
         def fn():
             self.ensure_services(lm=True)
-            self.q.put(("stage", ("Model wizji opisuje zdjęcie (min. 1000 słów)", None)))
+            self.q.put(("stage", ("Model wizji opisuje zdjęcie (ok. 400 słów)", None)))
             desc = G.describe_image(path, detailed=True)
             pdir = DATA / "prompty"
             pdir.mkdir(exist_ok=True)

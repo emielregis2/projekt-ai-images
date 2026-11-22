@@ -92,7 +92,7 @@ def _words(t):
     return len(t.split())
 
 
-def describe_image(path, detailed=False, min_words=1000):
+def describe_image(path, detailed=False, min_words=350):
     import base64, mimetypes
     pth = Path(path)
     if not pth.exists():
@@ -101,7 +101,7 @@ def describe_image(path, detailed=False, min_words=1000):
     b64 = base64.b64encode(pth.read_bytes()).decode("ascii")
     sp = CFG["system_prompts"]
     system = sp["vision_detailed"] if detailed and "vision_detailed" in sp else sp["vision"]
-    ask = ("Describe this image in exhaustive detail." if detailed
+    ask = ("Describe this image in dense, precise detail." if detailed
            else "Describe this image as a text-to-image prompt.")
     messages = [
         {"role": "system", "content": system},
@@ -109,7 +109,7 @@ def describe_image(path, detailed=False, min_words=1000):
             {"type": "text", "text": ask},
             {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}]
     model = pick_vision_model()
-    max_tokens = 4000 if detailed else 1500
+    max_tokens = 2000 if detailed else 1500
     text = _chat(messages, model, max_tokens=max_tokens, temperature=0.4)
     if text.upper().startswith("REFUSED"):
         sys.exit("Opis przerwany: obraz nie spelnia zasad projektu (tylko fikcyjni doroslli).")
@@ -121,8 +121,8 @@ def describe_image(path, detailed=False, min_words=1000):
             messages = messages + [
                 {"role": "assistant", "content": best},
                 {"role": "user", "content": (
-                    f"This description has only {_words(best)} words. Rewrite it as a much longer and more detailed "
-                    "description of at least 1200 words, adding precise observations of every visible element. "
+                    f"This description has only {_words(best)} words. Rewrite it as a longer and more detailed "
+                    "description of about 400 words, adding precise observations of the most important visible elements. "
                     "Output only the description.")}]
             more = _chat(messages, model, max_tokens=max_tokens, temperature=0.4)
             if _words(more) > _words(best):
