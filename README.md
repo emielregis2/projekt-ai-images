@@ -98,5 +98,6 @@ Dwuklik `gui.bat`. Okno ma 4 pola: (1) zdjecie do opracowania promptu - przeciag
 - **Tryb dyskretny**: czerwony kwadracik w naglowku panelu wyniku ukrywa wszystkie obrazy (wynik, miniatura zdjecia, historia); przycisk "Pokaz" odslania je tylko na czas przytrzymania. Pola 2 i 3 maja wtedy ciemnoszara, slabo czytelna czcionke. Szczegoly: `generator\README.md`.
 - **Enter w polu 3** (polecenie po polsku) = "Zastosuj zmiane do promptu" (+ automatyczne generowanie, jesli zaznaczone). Nowe zdjecie przy pustych polach 2 i 3 samo uruchamia opis i generowanie.
 - **Ustawienia w sekcji 4**: rozmiar obrazu, kroki, CFG, shift, sampler, scheduler, powiekszanie (x1.25 / x1.5 / x2), img2img z sila zmian oraz negatyw - domyslne wartosci zalezne od modelu.
+- **Potokowanie**: generowanie obrazu dziala na osobnym torze. Gdy ComfyUI rysuje, mozna juz zmieniac prompt (pola 2 i 3, polecenia dla LLM); przycisk GENERUJ czeka do konca biezacego obrazu, a przy wlaczonym auto-generowaniu nastepny obraz ruszy sam po nim. LLM i ComfyUI dziela GPU, wiec w trakcie rownoleglej pracy oba dzialaja nieco wolniej - zysk to czas pracy uzytkownika, nie czas pojedynczego obrazu.
 - **Zakoncz prace** (prawy dolny rog): po potwierdzeniu zamyka ComfyUI, wyladowuje modele LM Studio, zatrzymuje jego serwer i zamyka okno.
 - Szczegolowy opis wszystkich funkcji: `generator\README.md`.

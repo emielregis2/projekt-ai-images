@@ -217,8 +217,13 @@ class App(BaseTk):
         self._pipe = None   # (etap, razem) przy automatyce wieloetapowej: opis/zmiana -> generowanie
         self._svc_lock = threading.Lock()
         self.q = queue.Queue()
-        self.busy = False
+        self.busy = False        # tor LLM (opis, zmiana promptu, tlumaczenie)
         self._done = None
+        self.gen_busy = False    # tor generowania obrazu (ComfyUI) - dziala rownolegle z torem LLM
+        self._gen_done = None
+        self._gen_t0 = None
+        self._gen_stage = ""
+        self._gen_pending = False  # automatyczne generowanie czeka na koniec biezacego obrazu
         self.input_path = None
         self.results = []
         self.history = []      # historia zmian - tylko biezaca sesja
@@ -1176,28 +1181,41 @@ class App(BaseTk):
             self.status(f"Zapisano: {Path(p).name}")
 
     # ---------- praca w tle ----------
-    def bg(self, label, fn, done=None):
-        if self.busy:
+    def bg(self, label, fn, done=None, lane="main"):
+        gen = lane == "gen"
+        if gen and self.gen_busy:
+            self.status("Poczekaj - poprzedni obraz jeszcze się generuje.")
+            return
+        if not gen and self.busy:
             self.status("Poczekaj - poprzednia operacja jeszcze trwa.")
             return
-        self.busy = True
-        self._done = done
-        self._t0 = time.time()
-        self._stage = label
-        self._set_indeterminate()
+        if gen:
+            self.gen_busy = True
+            self._gen_done = done
+            self._gen_t0 = time.time()
+            self._gen_stage = label
+            self._set_indeterminate()
+        else:
+            self.busy = True
+            self._done = done
+            self._t0 = time.time()
+            self._stage = label
+            if not self.gen_busy:  # pasek postepu nalezy do generowania, jesli trwa
+                self._set_indeterminate()
         self.status(label)
+        pre = "g" if gen else ""
 
         def work():
             try:
                 res = fn()
             except SystemExit as e:
-                self.q.put(("error", str(e.code) if e.code else "Przerwano."))
+                self.q.put((pre + "error", str(e.code) if e.code else "Przerwano."))
             except Exception as e:
-                self.q.put(("error", f"{type(e).__name__}: {e}"))
+                self.q.put((pre + "error", f"{type(e).__name__}: {e}"))
             else:
-                self.q.put(("ok", res))
+                self.q.put((pre + "ok", res))
             finally:
-                self.q.put(("idle", None))
+                self.q.put((pre + "idle", None))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1232,6 +1250,22 @@ class App(BaseTk):
                 elif kind == "idle":
                     self.busy = False
                     self._reset_bar()
+                elif kind == "gstage":
+                    self._on_gstage(val)
+                elif kind == "gok":
+                    if self._gen_done:
+                        self._gen_done(val)
+                elif kind == "gerror":
+                    self._pipe = None
+                    self._gen_pending = False
+                    self.status("Błąd.")
+                    messagebox.showerror("Błąd", val)
+                elif kind == "gidle":
+                    self.gen_busy = False
+                    self._reset_bar(gen=True)
+                    if self._gen_pending:
+                        self._gen_pending = False
+                        self.after(300, self._auto_generate)
                 elif kind == "hist":
                     self._hist_refresh()
                 elif kind == "svc":
@@ -1262,16 +1296,36 @@ class App(BaseTk):
             self.progress.config(mode="determinate")
         self.progress["value"] = max(0, min(100, pct))
 
-    def _reset_bar(self):
+    def _reset_bar(self, gen=False):
+        if gen:
+            t0, self._gen_t0 = self._gen_t0, None
+        else:
+            t0, self._t0 = self._t0, None
+        if self.gen_busy:      # pasek nalezy do generowania, ktore jeszcze trwa
+            return
+        if self.busy:          # generowanie sie skonczylo, a tor LLM jeszcze pracuje
+            self._set_indeterminate()
+            return
         self.progress.stop()
         self.progress.config(mode="determinate", value=0)
-        if self._t0:
-            self.stage_var.set(f"Zakończono · łącznie {int(time.time() - self._t0)} s")
-        self._t0 = None
+        if t0:
+            self.stage_var.set(f"Zakończono · łącznie {int(time.time() - t0)} s")
 
     def _on_stage(self, val):
         text, pct = val
+        if self.gen_busy and not self.busy:  # etap uslugi (ComfyUI/LM Studio) uruchamiany z toru generowania
+            return self._on_gstage(val)
         self._stage = text
+        if self.gen_busy:
+            return
+        if pct is None:
+            self._set_indeterminate()
+        else:
+            self._set_determinate(pct)
+
+    def _on_gstage(self, val):
+        text, pct = val
+        self._gen_stage = text
         if pct is None:
             self._set_indeterminate()
         else:
@@ -1279,6 +1333,8 @@ class App(BaseTk):
 
     def _gen_blocker(self):
         """Powod, dla ktorego GENERUJ nie moze teraz ruszyc (None = mozna generowac)."""
+        if self.gen_busy:
+            return "Trwa generowanie obrazu - w tym czasie możesz już zmieniać prompt (pola 2 i 3)."
         if self.busy:
             return "Trwa inna operacja - GENERUJ będzie aktywny po jej zakończeniu."
         if self._booting:
@@ -1300,14 +1356,24 @@ class App(BaseTk):
     def _tick(self):
         self._refresh_gen_btn()
         self._sync_peek_btn()
+        now = time.time()
+        main = gen = None
         if self.busy and self._t0:
             pre = f"Etap {self._pipe[0]}/{self._pipe[1]}: " if self._pipe else ""
-            line = f"{pre}{self._stage} · {int(time.time() - self._t0)} s"
-            self.stage_var.set(line)
-            self.status_var.set("⏳ " + line)  # dolny pasek: co sie dzieje i ile to juz trwa
+            main = f"{pre}{self._stage} · {int(now - self._t0)} s"
+        if self.gen_busy and self._gen_t0:
+            pre = f"Etap {self._pipe[0]}/{self._pipe[1]}: " if (self._pipe and not self.busy) else ""
+            gen = f"{pre}{self._gen_stage} · {int(now - self._gen_t0)} s"
+        if gen or main:
+            self.stage_var.set(gen or main)  # pasek postepu pokazuje generowanie, jesli trwa
+            self.status_var.set("⏳ " + (gen if not main else (main if not gen else f"{gen}   |   LLM: {main}")))
         self.after(500, self._tick)
 
     def _auto_generate(self):
+        if self.gen_busy:  # poprzedni obraz jeszcze sie rysuje - nastepny ruszy sam po nim
+            self._gen_pending = True
+            self.status("Trwa generowanie - następny obraz ruszy automatycznie po jego zakończeniu.")
+            return
         self._pipe = (2, 2)
         self.do_generate()
 
@@ -1422,7 +1488,7 @@ class App(BaseTk):
                     eta = (now - st["t1"]) / (v - st["v1"]) * (m - v)
                     txt += f" (jeszcze ok. {int(eta)} s)"
             if txt:
-                self.q.put(("stage", (f"Obraz {i + 1}/{n}: {txt}", (100 * i + band) / n)))
+                self.q.put(("gstage", (f"Obraz {i + 1}/{n}: {txt}", (100 * i + band) / n)))
 
         return ev
 
@@ -1461,19 +1527,19 @@ class App(BaseTk):
             text = pos
             code = code0
             if auto and needs_translation(pos):
-                self.q.put(("stage", ("Tłumaczę prompt na angielski…", None)))
+                self.q.put(("gstage", ("Tłumaczę prompt na angielski…", None)))
                 text = G.translate_prompt(pos)
                 code = self._reg_prompt(text, "tłumaczenie", command=pos, parent=code0)
                 self.q.put(("prompt", text))
             base = G.CFG["comfyui"]["url"].rstrip("/")
             if init_path:
-                self.q.put(("stage", ("Wgrywam zdjęcie bazowe do ComfyUI…", None)))
+                self.q.put(("gstage", ("Wgrywam zdjęcie bazowe do ComfyUI…", None)))
                 gen["init_image"] = G.upload_image(init_path)
             outdir = DATA / "output"
             outdir.mkdir(exist_ok=True)
             for i in range(n):
                 seed = seed0 + i
-                self.q.put(("stage", (f"Obraz {i + 1}/{n} (seed {seed}): wysyłam do ComfyUI…", 100 * i / n)))
+                self.q.put(("gstage", (f"Obraz {i + 1}/{n} (seed {seed}): wysyłam do ComfyUI…", 100 * i / n)))
                 wf = G.BUILDERS[model](text, neg, seed, gen)
                 imgs = G.run_comfy(wf, self._make_handler(i, n))
                 for im in imgs:
@@ -1491,7 +1557,7 @@ class App(BaseTk):
             self._pipe = None
             self.status(r)
 
-        self.bg("Start generowania…", fn, done)
+        self.bg("Start generowania…", fn, done, lane="gen")
 
     # ---------- wyniki ----------
     def add_result(self, path):
@@ -1751,7 +1817,7 @@ class App(BaseTk):
         self.status("Uruchamiam serwer LM Studio…")
 
     def quit_all(self):
-        txt = ("Trwa operacja. Przerwa\u0107 j\u0105 i zamkn\u0105\u0107 wszystko?" if self.busy else
+        txt = ("Trwa operacja. Przerwa\u0107 j\u0105 i zamkn\u0105\u0107 wszystko?" if (self.busy or self.gen_busy) else
                "Zamkn\u0105\u0107 ComfyUI, wy\u0142adowa\u0107 modele LM Studio, zatrzyma\u0107 jego serwer i zako\u0144czy\u0107 program?")
         if not messagebox.askyesno("Zako\u0144cz prac\u0119", txt, parent=self):
             return
