@@ -1714,6 +1714,11 @@ class App(BaseTk):
         self.lbl_lm.config(fg="#27ae60" if r["lm"] else "#c0392b")
         if r["comfy"]:  # na liscie tylko modele obrazu, ktore naprawde da sie uruchomic
             imgs = ["zimage"]
+            if G.CFG.get("zimageh", {}).get("clip") in r["clips"]:
+                imgs.append("zimageh")  # Z-Image + enkoder Heretic
+            qi = G.CFG.get("qwenimg", {})
+            if qi.get("unet") in r["unets"] and qi.get("clip") in r["clips"]:
+                imgs.append("qwenimg")  # Qwen-Image 2.1 Turbo
             ch = G.CFG.get("chroma", {})
             if ch.get("unet") in r["unets"] and ch.get("t5") in r["clips"]:
                 imgs.append("chroma")

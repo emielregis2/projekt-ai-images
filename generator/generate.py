@@ -187,6 +187,8 @@ def translate_prompt(text):
 
 DEFAULTS = {  # ustawienia domyslne per model (to samo co wartosci poczatkowe w oknie)
     "zimage": {"steps": 8, "cfg": 1.0, "sampler": "res_multistep", "scheduler": "simple", "shift": 3.0},
+    "zimageh": {"steps": 8, "cfg": 1.0, "sampler": "res_multistep", "scheduler": "simple", "shift": 3.0},
+    "qwenimg": {"steps": 8, "cfg": 1.0, "sampler": "euler", "scheduler": "simple", "shift": None},
     "chroma": {"steps": 26, "cfg": 3.5, "sampler": "euler", "scheduler": "beta", "shift": 1.0},
     "sdxl": {"steps": 30, "cfg": 6.5, "sampler": "dpmpp_2m", "scheduler": "karras", "shift": None},
 }
@@ -242,17 +244,35 @@ def _finish(g, decode_ref, prefix):
     return nodes
 
 
-def wf_zimage(pos, neg, seed, g):
+def _lora_chain(g, model_ref, clip_ref, prefix="LR"):
+    """LoRA: g['loras'] = [(plik.safetensors, sila), ...] albo config.json -> loras. Zwraca (wezly, model_ref, clip_ref)."""
+    nodes = {}
+    for i, item in enumerate(g.get("loras") or CFG.get("loras") or []):
+        name, strength = (item if isinstance(item, (list, tuple)) else (item, 1.0))
+        if not name:
+            continue
+        k = f"{prefix}{i}"
+        nodes[k] = {"class_type": "LoraLoader", "inputs": {
+            "model": model_ref, "clip": clip_ref, "lora_name": name,
+            "strength_model": float(strength), "strength_clip": float(strength)}}
+        model_ref, clip_ref = [k, 0], [k, 1]
+    return nodes, model_ref, clip_ref
+
+
+def wf_zimage(pos, neg, seed, g, clip_name=None):
     # cfg=1 (Turbo jest destylowany): negatyw wyzerowany; przy cfg>1 uzywany jest prawdziwy negatyw
+    # clip_name: enkoder tekstu (domyslnie standardowy qwen_3_4b; wariant 'zimageh' uzywa enkodera Heretic)
     lat, lref, den = _latent(g, ["3", 0], "EmptySD3LatentImage")
     cfg = float(_opt(g, "zimage", "cfg"))
+    clip_name = clip_name or CFG.get("zimage", {}).get("clip", "qwen_3_4b.safetensors")
+    lora_nodes, lora_model, lora_clip = _lora_chain(g, ["1", 0], ["2", 0])
     wf = {
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "z_image_turbo_bf16.safetensors", "weight_dtype": "default"}},
-        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "lumina2", "device": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": clip_name, "type": "lumina2", "device": "default"}},
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": "ae.safetensors"}},
-        "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["1", 0], "shift": float(_opt(g, "zimage", "shift"))}},
-        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": pos, "clip": ["2", 0]}},
-        "6": ({"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["2", 0]}} if cfg > 1.0
+        "4": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": lora_model, "shift": float(_opt(g, "zimage", "shift"))}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": pos, "clip": lora_clip}},
+        "6": ({"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": lora_clip}} if cfg > 1.0
               else {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["5", 0]}}),
         "8": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0],
               "latent_image": lref, "seed": seed, "steps": int(_opt(g, "zimage", "steps")), "cfg": cfg,
@@ -261,7 +281,40 @@ def wf_zimage(pos, neg, seed, g):
         "9": {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
     }
     wf.update(lat)
+    wf.update(lora_nodes)
     wf.update(_finish(g, ["9", 0], "zimage"))
+    return wf
+
+
+def wf_zimageh(pos, neg, seed, g):
+    """Z-Image Turbo z enkoderem tekstu Heretic (bez odmow); config.json -> zimageh.clip."""
+    return wf_zimage(pos, neg, seed, g, clip_name=CFG.get("zimageh", {}).get("clip", "qwen3-4b-heretic.safetensors"))
+
+
+QWENIMG_SIGMAS = "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"  # szablon ComfyUI: Turbo, 8 krokow
+
+
+def wf_qwenimg(pos, neg, seed, g):
+    """Qwen-Image 2.1 Turbo (7B, 8 krokow, cfg 1) wg szablonu ComfyUI image_qwen_image_2_1_turbo_t2i.
+    Uwaga: tryb img2img nie jest obslugiwany (zdjecie wejsciowe jest tylko kodowane, szum startuje od zera)."""
+    q = CFG.get("qwenimg", {})
+    lat, lref, _den = _latent(g, ["3", 0], "EmptyLatentImage")
+    wf = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": q.get("unet", "qwen_image_2.1_turbo_bf16.safetensors"), "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": q.get("clip", "qwen3vl_8b_bf16.safetensors"), "type": "qwen_image", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": q.get("vae", "qwen_image_2.1_vae_bf16.safetensors")}},
+        "4": {"class_type": "QwenImage21Cache", "inputs": {"model": ["1", 0], "device": "auto", "dtype": "default"}},
+        "5": {"class_type": "TextEncodeQwenImage21", "inputs": {"clip": ["2", 0], "prompt": pos, "negative_prompt": "", "resolution": 1024}},
+        "6": {"class_type": "CFGGuider", "inputs": {"model": ["4", 0], "positive": ["5", 0], "negative": ["5", 1], "cfg": float(_opt(g, "qwenimg", "cfg"))}},
+        "7": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": _opt(g, "qwenimg", "sampler")}},
+        "8": {"class_type": "ManualSigmas", "inputs": {"sigmas": QWENIMG_SIGMAS}},
+        "9": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
+        "10": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["9", 0], "guider": ["6", 0], "sampler": ["7", 0],
+               "sigmas": ["8", 0], "latent_image": lref}},
+        "11": {"class_type": "VAEDecode", "inputs": {"samples": ["10", 0], "vae": ["3", 0]}},
+    }
+    wf.update(lat)
+    wf.update(_finish(g, ["11", 0], "qwenimg"))
     return wf
 
 
@@ -304,7 +357,7 @@ def wf_sdxl(pos, neg, seed, g):
     return wf
 
 
-BUILDERS = {"zimage": wf_zimage, "chroma": wf_chroma, "sdxl": wf_sdxl}
+BUILDERS = {"zimage": wf_zimage, "zimageh": wf_zimageh, "qwenimg": wf_qwenimg, "chroma": wf_chroma, "sdxl": wf_sdxl}
 
 
 def _ws_listen(base, cid, workflow, on_event, stop):
@@ -377,6 +430,7 @@ def main():
     ap.add_argument("idea", nargs="?")
     ap.add_argument("--model", choices=list(BUILDERS), default=CFG.get("model", "zimage"))
     ap.add_argument("--no-llm", action="store_true")
+    ap.add_argument("--lora", action="append", metavar="PLIK[:SILA]", help="LoRA z ComfyUI\\models\\loras (mozna powtorzyc); dotyczy zimage/zimageh")
     ap.add_argument("--n", type=int, default=1)
     ap.add_argument("--seed", type=int)
     ap.add_argument("--opisz", metavar="OBRAZ", help="tylko opisz obraz i zapisz opis w folderze prompty")
@@ -410,7 +464,10 @@ def main():
     for i in range(a.n):
         seed = (a.seed if a.seed is not None else random.randint(0, 2**32 - 1)) + i
         t0 = time.time()
-        imgs = run_comfy(BUILDERS[a.model](pos, CFG["negative_prompt"], seed, CFG["generation"]))
+        gen = dict(CFG["generation"])
+        if a.lora:
+            gen["loras"] = [(s.rsplit(":", 1)[0], float(s.rsplit(":", 1)[1])) if ":" in s else (s, 1.0) for s in a.lora]
+        imgs = run_comfy(BUILDERS[a.model](pos, CFG["negative_prompt"], seed, gen))
         for im in imgs:
             q = f"filename={im['filename']}&subfolder={im['subfolder']}&type={im['type']}"
             data = http(f"{base}/view?{q}")
