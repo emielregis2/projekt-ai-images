@@ -13,6 +13,7 @@ Spina to `generate.py` (skrót: `gen.bat`). Wszystko działa lokalnie.
 - Zweryfikowane: pelny tor (polski opis -> Qwen 27B -> Z-Image Turbo), ok. 35-50 s / obraz.
 - Domyslny model jezykowy: **huihui-qwen3.6-35b-a3b-abliterated-i1** (config.json) - Huihui Qwen3.6 35B-A3B abliterated (MoE, Q4_K_M, 19,7 GB), ok. 46-49 tok/s; prompt powstaje w kilka sekund. Poprzedni domyslny (qwen3.8-27b-unleashed, ok. 13 tok/s) i gemma-4-31b zostaja jako zapasowe. 'Myslenie' modeli jest wylaczone (reasoning_effort = none).
 - Maly Qwen 9B zostal usuniety (mylil polskie slowa, np. slon -> czlowiek).
+- **Aktualizacja 2026-12-17:** ComfyUI v0.49.2 (torch ROCm 2.9.1 bez zmian), nowe modele obrazow **zimageh** (Z-Image + enkoder tekstu Heretic, mniej wygladzania promptow) i **qwenimg** (Qwen-Image 2.1 Turbo, 8 krokow, ok. 70 s przy tym samym seedzie), wsparcie LoRA, flaga `--disable-mmap` w start_comfyui.bat. Pobrany tez model jezykowy OpenUncensored Qwen4-35B-A3B (Q4_K_M, 34,8 GB) - jeszcze nieprzetestowany, domyslny LLM bez zmian.
 - Modele obrazow w oknie: **zimage** (domyslny, ok. 35-50 s), **sdxl** (RealVisXL V5.0, ok. 51 s po rozgrzaniu) i **chroma** (Chroma1-HD, 435-568 s - bardzo wolna, tylko gdy zalezy na mniejszej cenzurze).
 - Pomiar z 2026-11-22: gemma-4-31b-it-uncensored generuje tylko ok. 6-7 tokenow/s (model gesty 31B; limit przepustowosci pamieci), wiec prompt ok. 500 tokenow to ok. 75 s. Dlatego domyslnym modelem jest teraz MoE (zmierzone ok. 7x szybciej).
 
@@ -41,22 +42,31 @@ Prompt zawsze możesz podejrzeć w pliku .txt obok obrazu.
 ## Krok 5 – opcje
 - `--n 4`            4 obrazy z rzędu (każdy z innym seedem)
 - `--seed 123`       powtarzalny wynik (ten sam seed + prompt = ten sam obraz)
-- `--model sdxl`     inny model obrazow (`zimage` domyslnie, `sdxl`, `chroma`)
+- `--model sdxl`     inny model obrazow (`zimage` domyslnie, `zimageh`, `qwenimg`, `sdxl`, `chroma`)
+- `--lora PLIK[:SILA]`  LoRA z `C:\work\ComfyUI\models\loras` (mozna powtorzyc; dotyczy zimage/zimageh), np. `--lora moj.safetensors:0.8`
 - zmienna `LLM_MODEL`  tymczasowo inny model jezykowy, np. w PowerShell: `$env:LLM_MODEL="gemma-4-31b-it-uncensored"`
 - `--no-llm`         pomiń LM Studio, użyj własnego promptu po angielsku
 Rozmiar obrazu i domyślny model zmienisz w `config.json` (width/height, "model").
 
 ## Który model kiedy
 - **zimage** – codzienny wybór: fotorealizm, ~1 min. Nie używa negatywnych promptów.
+- **zimageh** - Z-Image z enkoderem tekstu Heretic (`qwen3-4b-heretic.safetensors`): ten sam model obrazu, ale enkoder nie oslabia/nie wygladza promptow. Nie uczy nowych konceptow - pomaga tylko tam, gdzie standardowy enkoder tlumil opis.
+- **qwenimg** - Qwen-Image 2.1 Turbo (7B, licencja Qwen Research - tylko niekomercyjnie): 8 krokow, cfg 1, ok. 70 s, bardzo dobre detale. Bez img2img. Wymaga plikow: qwen_image_2.1_turbo_bf16, qwen3vl_8b_bf16, qwen_image_2.1_vae_bf16. Pelny model bazowy qwen_image_2.1_bf16 tez jest pobrany (jeszcze niepodlaczony).
 - **sdxl** - RealVisXL V5.0: fotorealizm, ok. 51 s, szybko reaguje na zmiany promptu; uzywa negatywnych promptow.
 - **chroma** - Chroma1-HD: mniej cenzury, ale 435-568 s / obraz (26 krokow) - tylko do wyjatkowych zastosowan.
 
 ## Ktory model jezykowy (LLM) kiedy
 - **huihui-qwen3.6-35b-a3b-abliterated-i1** - domyslny (MoE: tylko ok. 3 mld parametrow aktywnych na token): 46-49 tok/s, prompt 500 tokenow w ok. 10 s, dobry polski. Sprawdzone: zmiany promptu z priorytetem polecenia (pojedyncze i kolejne), tlumaczenie dlugiego promptu na polski, rozbudowa pomyslu. Przy kilku zmianach z rzedu moze zgubic wczesniejszy dodany szczegol (np. deszcz) - wtedy przelacz na Qwen 27B. Zrodlo: https://hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-i1-GGUF
+- **OpenUncensored_Qwen4-35B-A3B-Uncensored** (bartowski, Q4_K_M, apache-2.0) - kandydat na nowy domyslny, pobrany 2026-12-17, hash zweryfikowany, w LM Studio; do przetestowania (polski, szybkosc, wiernosc zmian). Do czasu testu domyslny pozostaje Huihui Qwen3.6.
 - **qwen3.8-27b-unleashed** - zapasowy (gesty 27B): dobrze rozumie polski, ok. 9 s na prompt (13 tok/s).
 - **gemma-4-31b-it-uncensored** - alternatywa, wyraznie wolniejsza (zmierzone 6-7 tok/s, prompt ok. 500 tokenow = ok. 75 s); uzyj, gdy Qwen odmowi lub da slaby prompt.
 - Wersja 9B jest usunieta - gubila tresc opisu.
 - Zmiana domyslnego: `config.json` -> `lmstudio.model`.
+
+## Aktualizacja ComfyUI 2026-12-17 i wycofanie
+- ComfyUI: v0.46.0 -> v0.49.2 (`git checkout v0.49.2`, `pip install -r requirements.txt -c torch-pin.txt` - plik torch-pin.txt chroni ROCm torch).
+- Wycofanie: `cd C:\work\ComfyUI; git checkout przed-aktualizacja-20261217` + `pip install -r C:\work\backup_przed_aktualizacja\pip_freeze_20261217.txt -c torch-pin.txt`.
+- start_comfyui.bat uruchamia ComfyUI z `--disable-mmap` (hipoteza dla Strix Halo, efekt jeszcze nie zmierzony; jesli ladowanie modeli sie pogorszy, usun flage).
 
 ## Lokalizacje
 - Silnik: `C:\work\ComfyUI`, środowisko Pythona: `C:\work\comfyui-venv` (Python 3.12).

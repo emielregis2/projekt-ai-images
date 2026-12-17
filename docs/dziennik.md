@@ -67,3 +67,10 @@ Opis testowy: rybak na molo o złotej godzinie, seed 7, Z-Image Turbo 1024x1024.
 ## 2026-11-21 - porzadki i repozytorium git
 - Kod przeniesiony do generator\ (generate.py, gui.py, config.json, *.bat); DATA = katalog projektu (output\, prompty\, wejscie\). W katalogu glownym zostaly skroty .bat. Test: gen.bat z katalogu glownego zapisuje do output\ (37 s). Dodano generator\README.md (pelny opis funkcji).
 - git init (galaz main) w katalogu projektu; .gitignore pomija output\, prompty\, wejscie\, docs\kopie_zapasowe\. Kopie .bak przeniesione do docs\kopie_zapasowe\.
+
+## 2026-12-17 - modernizacja projektu
+- Backup przed zmianami: tag git ComfyUI `przed-aktualizacja-20261217` (v0.46.0), `C:\work\backup_przed_aktualizacja\` (pip freeze, config.json).
+- ComfyUI zaktualizowany do v0.49.2; torch 2.9.1+rocm7.2.1 bez zmian (torch-pin.txt).
+- Pobrane (hashe SHA256 zgodne z HF): qwen3-4b-heretic (enkoder), Qwen-Image 2.1 (turbo bf16, base bf16, qwen3vl_8b bf16, VAE), OpenUncensored Qwen4-35B-A3B Q4_K_M + mmproj.
+- generate.py: nowe modele zimageh i qwenimg (workflow wg oficjalnego szablonu Qwen-Image 2.1 Turbo), lancuch LoRA (`--lora`), config.json: klucze zimage/zimageh/qwenimg/loras i prompty systemowe. gui.py: nowe modele na liscie, gdy pliki sa obecne. start_comfyui.bat: `--disable-mmap`.
+- Testy (seed 7, prompt rybaka, --no-llm): zimageh 142 s (z ladowaniem modeli), qwenimg 70 s; oba poprawne. Do zrobienia: porownanie zimage vs zimageh vs qwenimg, test Qwen4 vs Qwen3.6 w LM Studio, pomiar --disable-mmap, wybor LoRA.
