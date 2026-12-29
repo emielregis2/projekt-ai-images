@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-29T13:10:04.338176",
+  "note": "Identical graph except save prefix; API runs second and may reuse cached nodes. Not a speed comparison.",
+  "results": [
+    {
+      "backend": "mcp",
+      "seconds": 21.28,
+      "size": [
+        512,
+        512
+      ],
+      "pixel_sha256": "1383ef5d12c1dd99508a3f372cbc7f59b3e80f180fe96ab903bb41a8e6e664ff",
+      "filename": "mcp_1798546181365981100_00001_.png",
+      "execution": {
+        "backend": "mcp",
+        "prompt_id": "6fac7c25-bf75-452f-90ca-1a68b11d8525",
+        "journal": "C:\\Users\\dariu\\Dropbox\\AI_Claude\\Projekt AI Images\\generator_3\\jobs\\20261229_130941_13ea24ce78bd\\execution.json"
+      }
+    },
+    {
+      "backend": "api",
+      "seconds": 1.62,
+      "size": [
+        512,
+        512
+      ],
+      "pixel_sha256": "1383ef5d12c1dd99508a3f372cbc7f59b3e80f180fe96ab903bb41a8e6e664ff",
+      "filename": "api_1798546202711488200_00001_.png",
+      "execution": {
+        "backend": "api",
+        "prompt_id": "586110e3-846a-4fab-9561-cfe1174f6813"
+      }
+    }
+  ]
+}
