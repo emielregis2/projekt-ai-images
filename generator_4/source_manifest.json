@@ -1,0 +1,147 @@
+[
+  {
+    "name": ".gitignore",
+    "sha256": "ECB92CFF4F27383B8CA80A21BFB0E31D9325F2DD867EA9B144CC0188B9AD79B9",
+    "copy_matches": true
+  },
+  {
+    "name": "benchmark_long_prompts.py",
+    "sha256": "BAF9751A8D41EDD354C723AB2E2DFF57DF10368267A258D81305722F24C4C6D0",
+    "copy_matches": true
+  },
+  {
+    "name": "benchmark_prompt_images.py",
+    "sha256": "0CDCD9476F4A66376F897AFA72EBB9237CEC3AAB13B143D60128F6A715F392AF",
+    "copy_matches": true
+  },
+  {
+    "name": "benchmark_prompts.py",
+    "sha256": "E3C8FCC5883D6BD356DFDE87CCC725C64D251EB3C2202067B747C9D49F54E341",
+    "copy_matches": true
+  },
+  {
+    "name": "benchmark_review.py",
+    "sha256": "437608D90434BAFD21C791EDAE241B28EB61F43E1D22CD00315818C2AD482F8B",
+    "copy_matches": true
+  },
+  {
+    "name": "benchmark_skull_qwen_edit.py",
+    "sha256": "CE8A75B158A3AA9AACB548446992CE99B51757F66CAEAA2C0109C3340067806C",
+    "copy_matches": true
+  },
+  {
+    "name": "benchmark_skull_qwen_speed.py",
+    "sha256": "459967B1C4783DCC4A3165B2F00ACB234AA871A6348E3EDA099ED57DE453B5E2",
+    "copy_matches": true
+  },
+  {
+    "name": "benchmark_skull_reference.py",
+    "sha256": "9E15986539ED029D9E44020E3ECBB959E3A0A95B1C366F9A3A9E6FA32DE824D6",
+    "copy_matches": true
+  },
+  {
+    "name": "benchmark_vision_ab.py",
+    "sha256": "D7ADE017DF134BFA32B8F6CF4083E9F5E72417C8D8AD585B038369B13000EF9C",
+    "copy_matches": true
+  },
+  {
+    "name": "benchmark.bat",
+    "sha256": "53F1AC803CA17B566F3CDC67CFEEDCE72D7D7E05D593213467E51F3ED9978C03",
+    "copy_matches": true
+  },
+  {
+    "name": "benchmark.py",
+    "sha256": "ABA37ADC62D38DF3BEAEF8DDABCA2614DA1F494B700A1C451E160E08BC80581F",
+    "copy_matches": true
+  },
+  {
+    "name": "config.json",
+    "sha256": "0B4B6E8A7E71020898E3C694041A81EE7C8E9BA0110B3D1A7CD0FA5F51E054DF",
+    "copy_matches": true
+  },
+  {
+    "name": "gen.bat",
+    "sha256": "7F2C20914B91505F4C94B0A07AF0A551A60A921D4C7A83D65616704B448808D6",
+    "copy_matches": true
+  },
+  {
+    "name": "generate.py",
+    "sha256": "B221C7749493EBFA01511A24060AF84E610DFA617BF78654E2E110179D6DFBD9",
+    "copy_matches": true
+  },
+  {
+    "name": "gui.bat",
+    "sha256": "E7ED7C961D25F2A2B14EAFCE1C51CEE363E84FE493644EBF1CA4E7352A801DB0",
+    "copy_matches": true
+  },
+  {
+    "name": "gui.py",
+    "sha256": "262B0B6A3AC5F34D39C35861966935278965AB588DA69A63E6EF01A197898164",
+    "copy_matches": true
+  },
+  {
+    "name": "historia.py",
+    "sha256": "828F6700A9444E9A5957F32D81BC8112B00A099317808DBA8698E0D98391527E",
+    "copy_matches": true
+  },
+  {
+    "name": "icon.ico",
+    "sha256": "A621016712025E48CA02A926994D12788669F2CBD5FE99F090099181559BC69F",
+    "copy_matches": true
+  },
+  {
+    "name": "icon.png",
+    "sha256": "BA7521534EA37398633FC680CA9BA710088DD7978DEFFF8B59717F7CE18210B1",
+    "copy_matches": true
+  },
+  {
+    "name": "make_icon.py",
+    "sha256": "58F2472E8507F9278A0BAC27F0BD2A2151296B9F72338980AA3A4FC8B0A9AED7",
+    "copy_matches": true
+  },
+  {
+    "name": "PLAN_DALSZYCH_PRAC.md",
+    "sha256": "680D2D788B33C1307A5C480CBAD2496F43E5AD004644CAA32142667A74138D96",
+    "copy_matches": true
+  },
+  {
+    "name": "README_V2.md",
+    "sha256": "3AD0B4C5E814ABD0410D2AF8FF46238DDB6613D48C730280FE8BA0253049B8B2",
+    "copy_matches": true
+  },
+  {
+    "name": "README.md",
+    "sha256": "9F56773028ECC2AF5A4C0B6C843A39E27510AFD4E9FD18F3CEB4BD9BCFCDD160",
+    "copy_matches": true
+  },
+  {
+    "name": "runtime.json",
+    "sha256": "11B813029D77F4956C68D6FF8459EF28805F0F94E110A208078641391B02C41D",
+    "copy_matches": true
+  },
+  {
+    "name": "start_comfyui.bat",
+    "sha256": "E1C0E1946B3DC2EC3857B3AC1DB3467488B8B0ABEA524432F43C9275FBBAC6E5",
+    "copy_matches": true
+  },
+  {
+    "name": "start_lmstudio_server.bat",
+    "sha256": "E69E5405BAFE300B79B2715735F9F90967F3B17D2763B48C1D5A203C08BF9C7F",
+    "copy_matches": true
+  },
+  {
+    "name": "start.bat",
+    "sha256": "38AB6A9CE2D06613AABB9862AB5CE5D0F747AB676B3971B031950F1ED99A2A33",
+    "copy_matches": true
+  },
+  {
+    "name": "test_reproducibility.py",
+    "sha256": "9D4C1DE10687F72A55DAA0BD6A7ED0A83BCC1FF3834D776847B212D2DA483BB2",
+    "copy_matches": true
+  },
+  {
+    "name": "test_runtime.py",
+    "sha256": "225CA9F3CF9523F4D56E4EF03973B2A8A36BC22D1019E064E9F846F1524D3D6C",
+    "copy_matches": true
+  }
+]

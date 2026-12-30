@@ -1,0 +1,9 @@
+{
+  "backend": "mcp",
+  "command": "../mcp_integration/.venv/Scripts/comfy-mcp.exe",
+  "comfy_cli": "../mcp_integration/.venv/Scripts/comfy.exe",
+  "comfy_workspace": "C:/work/ComfyUI",
+  "url": "http://127.0.0.1:8188",
+  "rpc_timeout_seconds": 90,
+  "watch_seconds": 30
+}

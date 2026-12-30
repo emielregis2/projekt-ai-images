@@ -1,0 +1,9 @@
+{
+  "websocket_ready_timeout": 2,
+  "job_timeout_seconds": 1800,
+  "history_poll_seconds": 1,
+  "history_request_timeout": 15,
+  "max_history_failures": 3,
+  "service_probe_seconds": 10,
+  "model_catalog_ttl_seconds": 60
+}
